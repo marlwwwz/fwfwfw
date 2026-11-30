@@ -96,7 +96,7 @@ export function HomeHub({
                     РЕФЕРАЛЬНАЯ ФЕРМА
                   </h2>
                   <span className="px-1.5 py-0.5 rounded-[2px] bg-amber-400/20 border border-amber-300/35 text-[9px] font-bold uppercase tracking-wider text-amber-200">
-                    BONUS
+                    БОНУС
                   </span>
                 </div>
                 <p className="text-[11px] text-amber-50/95 mt-1 leading-snug drop-shadow-[0_1px_4px_rgba(0,0,0,0.75)]">
@@ -122,7 +122,7 @@ export function HomeHub({
                 <span>
                   ОПЕРАЦИЯ{' '}
                   <span className="font-sans normal-case font-semibold text-sky-200">
-                    Spring Spectrum
+                    Весенний спектр
                   </span>
                 </span>
               </div>
@@ -138,7 +138,7 @@ export function HomeHub({
               <div className="w-[68px] h-[58px] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform duration-300">
                 <img
                   src="/assets/aistudio/image_11484ae8.png"
-                  alt="Spring Spectrum"
+                  alt="Весенний спектр"
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-contain drop-shadow-[0_4px_14px_rgba(125,211,252,0.5)]"
                 />

@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { UserProfile, UserSettings } from '../types';
-import { calculateLevelInfo, RARITY_META } from '../lib/gameRules';
+import { calculateLevelInfo, formatWearRu, RARITY_META } from '../lib/gameRules';
 import type { ProfileTab } from '../lib/routes';
 import { WeaponArtwork } from './WeaponArtwork';
 import { useSoundEffects } from '../hooks/useSoundEffects';
@@ -324,7 +324,7 @@ export function ProfileView({
                       {item.weapon}
                     </div>
                     <div className="text-xs font-bold text-white truncate relative z-10">
-                      {item.skinName} [{item.wear}]
+                      {item.skinName} [{formatWearRu(item.wear)}]
                     </div>
                   </button>
                 );
@@ -474,7 +474,7 @@ export function ProfileView({
                         <div className="relative z-10">
                           <div className="text-[9px] text-slate-300 truncate">{item.weapon}</div>
                           <div className="text-[10px] font-semibold text-white truncate">
-                            {item.skinName} [{item.wear}]
+                            {item.skinName} [{formatWearRu(item.wear)}]
                           </div>
                         </div>
                       </div>

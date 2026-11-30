@@ -464,6 +464,152 @@ export function syncAchievements(
   return { updated, newlyUnlocked };
 }
 
+export const WEAR_LABELS_RU: Record<WearCode, string> = {
+  FN: 'ПЗ',
+  MW: 'НП',
+  FT: 'ППИ',
+  WW: 'ПН',
+  BS: 'ЗБ',
+};
+
+export const WEAR_FULL_LABELS_RU: Record<WearCode, string> = {
+  FN: 'Прямо с завода',
+  MW: 'Немного поношенное',
+  FT: 'После полевых испытаний',
+  WW: 'Поношенное',
+  BS: 'Закалённое в боях',
+};
+
+export function formatWearRu(wear: WearCode | string): string {
+  return WEAR_LABELS_RU[wear as WearCode] ?? String(wear);
+}
+
+export interface MysticResolution {
+  won: boolean;
+  chancePct: number;
+  wonItem: InventoryItem;
+  minPayout: number;
+  maxPayout: number;
+}
+
+/**
+ * Resolves a Mystic ("Мистик") Upgrader roll:
+ * - Green Win (~42%-48%): awards a skin strictly worth [1.05x .. 2.00x] of `inputValue` (e.g. 20,000 -> 21,000..40,000).
+ * - Red Loss: awards a salvage skin worth [0.50x .. 0.85x] of `inputValue` (e.g. 20,000 -> 10,000..17,000).
+ */
+export function resolveMysticUpgrade(
+  inputValue: number,
+  skins: SkinDefinition[],
+  levelLuckBonusPct = 0,
+  rollWinPct: number = Math.random() * 100,
+  rollItemRand: number = Math.random()
+): MysticResolution {
+  const safeInput = Math.max(1, Math.round(inputValue * 100) / 100);
+  const chancePct = Math.round(Math.min(48, 42 + levelLuckBonusPct * 0.5) * 100) / 100;
+  const won = rollWinPct < chancePct;
+
+  const minPayout = won
+    ? Math.ceil(safeInput * 1.05)
+    : Math.max(1, Math.floor(safeInput * 0.50));
+  const maxPayout = won
+    ? Math.max(minPayout + 1, Math.floor(safeInput * 2.00))
+    : Math.max(minPayout + 1, Math.floor(safeInput * 0.85));
+
+  const safeRand = Math.max(0, Math.min(0.999999, rollItemRand));
+  const inBandSkins = skins.filter(
+    (s) => s.basePrice >= minPayout && s.basePrice <= maxPayout
+  );
+
+  let chosenSkin: SkinDefinition;
+  let finalPrice: number;
+
+  if (inBandSkins.length > 0) {
+    const sorted = [...inBandSkins].sort((a, b) => a.basePrice - b.basePrice);
+    chosenSkin = sorted[Math.floor(safeRand * sorted.length)];
+    finalPrice = Math.min(maxPayout, Math.max(minPayout, chosenSkin.basePrice));
+  } else {
+    // Pick natural target inside [minPayout, maxPayout] and pair with closest visual skin
+    const targetPrice = Math.round(minPayout + safeRand * (maxPayout - minPayout));
+    const sortedNearest = [...skins].sort(
+      (a, b) => Math.abs(a.basePrice - targetPrice) - Math.abs(b.basePrice - targetPrice)
+    );
+    const pool = sortedNearest.slice(0, Math.min(4, sortedNearest.length));
+    chosenSkin = pool[Math.floor(safeRand * pool.length)] ?? skins[0];
+    finalPrice = Math.min(maxPayout, Math.max(minPayout, targetPrice));
+  }
+
+  const wearRoll = won ? 0.1 + safeRand * 0.25 : 0.45 + safeRand * 0.45;
+  const wearInfo = rollWearAndFloat(wearRoll, safeRand);
+  const wonItem = createInventoryItem(chosenSkin, 'upgrade', {
+    wear: wearInfo.wear,
+    floatValue: wearInfo.floatValue,
+    statTrak: won ? safeRand < 0.16 : false,
+  });
+  wonItem.price = Math.round(finalPrice * 100) / 100;
+
+  return {
+    won,
+    chancePct,
+    wonItem,
+    minPayout,
+    maxPayout,
+  };
+}
+
+/**
+ * Builds the skin strip for the right-panel Mystic mini-roulette so `wonItem`
+ * sits dead-center at `landedIdx`.
+ */
+export function buildMysticRouletteStrip(
+  skins: SkinDefinition[],
+  wonItem: InventoryItem,
+  won: boolean,
+  inputValue: number,
+  stripLen = 36,
+  landedIdx = 28
+): SkinDefinition[] {
+  const safeInput = Math.max(1, inputValue);
+  const lowBand = won ? safeInput * 0.95 : safeInput * 0.45;
+  const highBand = won ? safeInput * 2.15 : safeInput * 0.92;
+
+  const plausiblePool = skins.filter((s) => s.basePrice >= lowBand && s.basePrice <= highBand);
+  const fallbackPool =
+    plausiblePool.length >= 6
+      ? plausiblePool
+      : [...skins]
+          .sort((a, b) => Math.abs(a.basePrice - wonItem.price) - Math.abs(b.basePrice - wonItem.price))
+          .slice(0, Math.min(12, skins.length));
+
+  const landedCard: SkinDefinition = {
+    id: wonItem.skinId,
+    weapon: wonItem.weapon,
+    skinName: wonItem.skinName,
+    marketHashName: wonItem.marketHashName,
+    category: wonItem.category,
+    rarity: wonItem.rarity,
+    basePrice: wonItem.price,
+    usdPrice: Math.round((wonItem.price / 90) * 100) / 100,
+    imageUrl: wonItem.imageUrl,
+    accentColor: wonItem.accentColor,
+    secondaryColor: wonItem.secondaryColor,
+    collection: 'Мистик',
+  };
+
+  const strip: SkinDefinition[] = [];
+  for (let i = 0; i < stripLen; i++) {
+    if (i === landedIdx) {
+      strip.push(landedCard);
+    } else {
+      const picked =
+        fallbackPool[Math.floor(Math.random() * fallbackPool.length)] ??
+        skins[Math.floor(Math.random() * skins.length)] ??
+        landedCard;
+      strip.push(picked);
+    }
+  }
+  return strip;
+}
+
 export const RARITY_META: Record<
   RarityTier,
   { label: string; color: string; bgGlow: string; border: string }

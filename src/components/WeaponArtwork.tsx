@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { RarityTier, WeaponCategory } from '../types';
 import { RARITY_META } from '../lib/gameRules';
 
@@ -24,6 +24,7 @@ export function WeaponArtwork({
   className = 'w-full h-full',
 }: WeaponArtworkProps) {
   const [imgFailed, setImgFailed] = useState(false);
+  const reactId = useId();
   const rarityInfo = RARITY_META[rarity];
 
   if (imageUrl && !imgFailed) {
@@ -39,7 +40,7 @@ export function WeaponArtwork({
     );
   }
 
-  const gradId = `wg_${category}_${weapon.replace(/[^a-zA-Z0-9]/g, '')}_${skinName.replace(/[^a-zA-Z0-9]/g, '')}`;
+  const gradId = `wg_${category}_${reactId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
 
   return (
     <div

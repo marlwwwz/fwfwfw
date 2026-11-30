@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildMysticRouletteStrip,
   calculateContractResult,
   calculateLevelInfo,
   calculateUpgradeChance,
@@ -11,12 +12,14 @@ import {
   computeFortuneWheelTargetRotation,
   createInventoryItem,
   evaluateHourlyDepositLimit,
+  formatWearRu,
   getCaseReelRowSplit,
   getWheelPointAtTopFlapper,
   isDegInUpgradeWinZone,
   isRareSkinRarity,
   MAX_HOURLY_DEPOSIT,
   ONE_HOUR_MS,
+  resolveMysticUpgrade,
   resolveUpgradeRoll,
   shouldTriggerConfettiForCaseDrop,
   syncAchievements,
@@ -330,3 +333,56 @@ test('parseAppRoute and buildAppPath map every dedicated section URL cleanly', (
   assert.equal(buildAppPath({ view: 'profile', profileTab: 'verification' }), '/verification');
   assert.equal(buildAppPath({ view: 'profile', profileTab: 'history' }), '/history');
 });
+
+test('formatWearRu maps standard CS2 wear codes to Russian abbreviations', () => {
+  assert.equal(formatWearRu('FN'), 'ПЗ');
+  assert.equal(formatWearRu('MW'), 'НП');
+  assert.equal(formatWearRu('FT'), 'ППИ');
+  assert.equal(formatWearRu('WW'), 'ПН');
+  assert.equal(formatWearRu('BS'), 'ЗБ');
+});
+
+test('resolveMysticUpgrade pays strictly within profit [1.05x..2.00x] on green win and [0.50x..0.85x] on red loss', () => {
+  const stake = 20000;
+  for (const r of [0, 0.25, 0.5, 0.75, 0.99]) {
+    const winRes = resolveMysticUpgrade(stake, BASE_SKINS, 0, 10, r);
+    assert.equal(winRes.won, true);
+    assert.ok(
+      winRes.wonItem.price >= 21000 && winRes.wonItem.price <= 40000,
+      `Mystic win price ${winRes.wonItem.price} out of [21000..40000] for 20,000 stake`
+    );
+
+    const lossRes = resolveMysticUpgrade(stake, BASE_SKINS, 0, 95, r);
+    assert.equal(lossRes.won, false);
+    assert.ok(
+      lossRes.wonItem.price >= 10000 && lossRes.wonItem.price <= 17000,
+      `Mystic loss price ${lossRes.wonItem.price} out of [10000..17000] for 20,000 stake`
+    );
+  }
+});
+
+test('buildMysticRouletteStrip places landed item cleanly at landedIdx', () => {
+  const res = resolveMysticUpgrade(5000, BASE_SKINS, 0, 10, 0.4);
+  const strip = buildMysticRouletteStrip(BASE_SKINS, res.wonItem, res.won, 5000, 36, 28);
+  assert.equal(strip.length, 36);
+  assert.equal(strip[28].skinName, res.wonItem.skinName);
+  assert.equal(strip[28].basePrice, res.wonItem.price);
+});
+
+test('all BASE_SKINS weapon names are English and skinNames/CASES_CATALOG names are Russian', () => {
+  const hasCyrillic = /[А-Яа-яЁё]/;
+  for (const s of BASE_SKINS) {
+    assert.ok(
+      !hasCyrillic.test(s.weapon),
+      `Expected English weapon name for ${s.id}, got "${s.weapon}"`
+    );
+    assert.ok(
+      hasCyrillic.test(s.skinName),
+      `Expected Russian skinName for ${s.id}, got "${s.skinName}"`
+    );
+  }
+  for (const c of CASES_CATALOG) {
+    assert.ok(hasCyrillic.test(c.name), `Expected Russian case name for ${c.id}, got "${c.name}"`);
+  }
+});
+

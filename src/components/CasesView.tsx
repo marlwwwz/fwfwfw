@@ -23,6 +23,7 @@ import type {
 import {
   computeCaseReelProgress,
   CSGO_REEL_DURATION_MS,
+  formatWearRu,
   getCaseReelRowSplit,
   RARITY_META,
   shouldTriggerConfettiForCaseDrop,
@@ -526,7 +527,7 @@ export function CasesView({
                             </div>
                             <div className="text-[11px] text-slate-200/90 truncate leading-tight mt-0.5">
                               {item.skinName}{' '}
-                              <span className="text-slate-300 font-semibold">[{item.wear}]</span>
+                              <span className="text-slate-300 font-semibold">[{formatWearRu(item.wear)}]</span>
                             </div>
                           </div>
                           <div
@@ -649,7 +650,7 @@ export function CasesView({
                 BROWNBEAR
               </span>
               <span className="font-display text-[68px] md:text-[112px] font-black tracking-[0.28em] text-white leading-none mt-2">
-                CS2 ARSENAL
+                АРСЕНАЛ CS2
               </span>
             </div>
           </div>
@@ -673,7 +674,7 @@ export function CasesView({
                 <span className="text-[#f59e0b] mr-2">StatTrak™</span>
               ) : null}
               {showcaseItem.weapon} | {showcaseItem.skinName}{' '}
-              <span className="text-slate-300">[{showcaseItem.wear}]</span>
+              <span className="text-slate-300">[{formatWearRu(showcaseItem.wear)}]</span>
             </h1>
             <p className="text-xs sm:text-sm text-slate-300 flex items-center justify-center gap-2">
               <span>{activeCase.name}</span>
@@ -735,7 +736,7 @@ export function CasesView({
                         : 'bg-[#1a1d23]/80 border-white/[0.08] text-slate-400'
                     }`}
                   >
-                    <span className="font-bold">{w.wear}</span>
+                    <span className="font-bold">{formatWearRu(w.wear)}</span>
                     <span className={isCurrent ? 'text-[#34d399] font-bold' : 'text-slate-300'}>
                       {(isCurrent ? showcaseItem.price : approx).toLocaleString('ru-RU')}
                     </span>

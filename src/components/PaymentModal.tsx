@@ -41,8 +41,8 @@ const PAYMENT_METHODS = [
   { id: 'sbp1', label: 'СБП #1', bonusPct: 0, color: '#38bdf8' },
   { id: 'sbp2', label: 'СБП #2', bonusPct: 0, color: '#a855f7' },
   { id: 'sbp3', label: 'СБП #3', bonusPct: 0, color: '#22c55e' },
-  { id: 'card_mir', label: 'CARD / MIR', bonusPct: 0, color: '#16a34a' },
-  { id: 'p2p_visa', label: 'P2P VISA/MC', bonusPct: 0, color: '#f97316' },
+  { id: 'card_mir', label: 'КАРТА / МИР', bonusPct: 0, color: '#16a34a' },
+  { id: 'p2p_visa', label: 'P2P КАРТЫ', bonusPct: 0, color: '#f97316' },
   { id: 'trc20', label: 'TRC20', bonusPct: 5, color: '#10b981' },
   { id: 'erc20', label: 'ERC20', bonusPct: 5, color: '#10b981' },
   { id: 'bep20', label: 'BEP20', bonusPct: 5, color: '#10b981' },
@@ -50,7 +50,7 @@ const PAYMENT_METHODS = [
   { id: 'btc', label: 'BTC', bonusPct: 5, color: '#f97316' },
   { id: 'trx', label: 'TRX', bonusPct: 5, color: '#ef4444' },
   { id: 'solana', label: 'SOLANA', bonusPct: 0, color: '#8b5cf6' },
-  { id: 'skins', label: 'SKINS', bonusPct: 5, color: '#818cf8' },
+  { id: 'skins', label: 'СКИНЫ', bonusPct: 5, color: '#818cf8' },
 ];
 
 export function PaymentModal({ open, payments, onClose, onDepositApi }: PaymentModalProps) {

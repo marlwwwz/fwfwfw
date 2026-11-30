@@ -514,7 +514,8 @@ export default function App() {
   const handleSpinUpgrade = async (params: {
     sourceInstanceId: string | null;
     balanceStake: number;
-    targetSkinId: string;
+    targetSkinId?: string;
+    mode?: 'classic' | 'mystic';
   }) => {
     if (!user) {
       setAuthOpen(true);
@@ -522,6 +523,7 @@ export default function App() {
     }
     const res = await apiFetch<{
       user: UserProfile;
+      mode?: 'classic' | 'mystic';
       chancePct: number;
       won: boolean;
       winningSectorEndDeg: number;

@@ -17,6 +17,7 @@ import {
   computeDepositTotals,
   createInventoryItem,
   evaluateHourlyDepositLimit,
+  resolveMysticUpgrade,
   resolveUpgradeRoll,
   rollCaseItem,
   syncAchievements,
@@ -253,7 +254,7 @@ export async function createApiRuntime(): Promise<ApiRuntime> {
       level: 46,
       casesOpened: 412,
       totalVolume: 384500,
-      bestDropName: 'Karambit | Doppler Black Pearl',
+      bestDropName: 'Karambit | Волны Чёрная жемчужина',
       bestDropValue: 125000,
       prizeCoins: 25000,
     },
@@ -265,7 +266,7 @@ export async function createApiRuntime(): Promise<ApiRuntime> {
       level: 38,
       casesOpened: 289,
       totalVolume: 241900,
-      bestDropName: 'AWP | Dragon Lore',
+      bestDropName: 'AWP | История о драконе',
       bestDropValue: 58000,
       prizeCoins: 15000,
     },
@@ -277,7 +278,7 @@ export async function createApiRuntime(): Promise<ApiRuntime> {
       level: 31,
       casesOpened: 196,
       totalVolume: 175200,
-      bestDropName: 'Sport Gloves | Vice',
+      bestDropName: 'Sport Gloves | Порок',
       bestDropValue: 64500,
       prizeCoins: 10000,
     },
@@ -289,7 +290,7 @@ export async function createApiRuntime(): Promise<ApiRuntime> {
       level: 24,
       casesOpened: 134,
       totalVolume: 112400,
-      bestDropName: 'AK-47 | Wild Lotus',
+      bestDropName: 'AK-47 | Дикий лотос',
       bestDropValue: 47157,
       prizeCoins: 5000,
     },
@@ -450,10 +451,10 @@ export async function createApiRuntime(): Promise<ApiRuntime> {
         userName: 'KizaruCS2',
         userAvatar: '/src/assets/images/operator_ct_profile_1795779351766.jpg',
         userLevel: 46,
-        text: 'Выбил только что Karambit Marble Fade в Сапфир тир 1, всем удачи!',
+        text: 'Выбил только что Karambit | Мраморный градиент в Сапфир тир 1, всем удачи!',
         sharedDrop: {
           weapon: 'Karambit',
-          skinName: 'Marble Fade',
+          skinName: 'Мраморный градиент',
           price: 78500,
           rarity: 'gold',
         },
@@ -465,7 +466,7 @@ export async function createApiRuntime(): Promise<ApiRuntime> {
         userName: 'Valkyrie',
         userAvatar: '/src/assets/images/operator_ct_profile_1795779351766.jpg',
         userLevel: 31,
-        text: 'Кто пойдёт в PvP-дуэль 1v1 на Anubis Repack?',
+        text: 'Кто пойдёт в PvP-дуэль 1v1 на Набор Анубис?',
         timestamp: now - 90000,
       }
     );
@@ -851,7 +852,7 @@ export async function createApiRuntime(): Promise<ApiRuntime> {
     const chatMsg: ChatMessage = {
       id: `chat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       userId: user.id,
-      userName: user.settings.streamerMode ? 'Streamer' : user.name,
+      userName: user.settings.streamerMode ? 'Стример' : user.name,
       userAvatar: user.avatar,
       userLevel: levelInfo.level,
       text,
@@ -1359,7 +1360,7 @@ export async function createApiRuntime(): Promise<ApiRuntime> {
     for (const item of wonItems) {
       pushLiveDrop({
         id: `drop_${item.instanceId}`,
-        userName: user.settings.streamerMode ? 'Streamer' : user.name,
+        userName: user.settings.streamerMode ? 'Стример' : user.name,
         userAvatar: user.avatar,
         skinId: item.skinId,
         weapon: item.weapon,
@@ -1422,7 +1423,7 @@ export async function createApiRuntime(): Promise<ApiRuntime> {
     res.json({ user, credited });
   });
 
-  // Upgrader Spin
+  // Upgrader Spin (Classic + Mystic Mode)
   app.post('/api/upgrader/spin', (req, res) => {
     const user = getAuthenticatedUser(req);
     if (!user) {
@@ -1430,13 +1431,14 @@ export async function createApiRuntime(): Promise<ApiRuntime> {
       return;
     }
 
+    const mode = req.body?.mode === 'mystic' ? 'mystic' : 'classic';
     const sourceInstanceId = req.body?.sourceInstanceId ? String(req.body.sourceInstanceId) : null;
     const balanceStake = Number(req.body?.balanceStake || 0);
     const targetSkinId = String(req.body?.targetSkinId || '');
 
     const { skins } = getCachedSkins();
-    const targetSkin = skins.find((s) => s.id === targetSkinId);
-    if (!targetSkin) {
+    const targetSkin = mode === 'classic' ? skins.find((s) => s.id === targetSkinId) : null;
+    if (mode === 'classic' && !targetSkin) {
       res.status(404).json({ error: 'Целевой скин не найден' });
       return;
     }
@@ -1463,13 +1465,6 @@ export async function createApiRuntime(): Promise<ApiRuntime> {
     }
 
     const levelInfo = calculateLevelInfo(user.xp);
-    const chancePct = calculateUpgradeChance(
-      inputValue,
-      targetSkin.basePrice,
-      levelInfo.upgradeLuckBonusPct
-    );
-    const rollPercent = Math.random() * 100;
-    const resolution = resolveUpgradeRoll(chancePct, rollPercent);
 
     if (sourceItem) {
       user.inventory = user.inventory.filter((i) => i.instanceId !== sourceItem!.instanceId);
@@ -1478,22 +1473,92 @@ export async function createApiRuntime(): Promise<ApiRuntime> {
     }
 
     user.stats.upgradesAttempted += 1;
+
+    if (mode === 'mystic') {
+      const mysticRes = resolveMysticUpgrade(inputValue, skins, levelInfo.upgradeLuckBonusPct);
+      const wonItem = mysticRes.wonItem;
+      user.inventory.unshift(wonItem);
+      if (mysticRes.won) {
+        user.stats.upgradesWon += 1;
+        user.quests = applyQuestEvent(user.quests, 'upgrade_win', 1);
+      }
+
+      if (mysticRes.won || wonItem.price >= 1500) {
+        pushLiveDrop({
+          id: `drop_mystic_${wonItem.instanceId}`,
+          userName: user.settings.streamerMode ? 'Стример' : user.name,
+          userAvatar: user.avatar,
+          skinId: wonItem.skinId,
+          weapon: wonItem.weapon,
+          skinName: wonItem.skinName,
+          wear: wonItem.wear,
+          statTrak: wonItem.statTrak,
+          rarity: wonItem.rarity,
+          price: wonItem.price,
+          imageUrl: wonItem.imageUrl,
+          accentColor: wonItem.accentColor,
+          secondaryColor: wonItem.secondaryColor,
+          category: wonItem.category,
+          source: 'upgrade',
+          timestamp: Date.now(),
+        });
+      }
+
+      user.history.unshift({
+        id: `hist_mystic_${Date.now()}`,
+        type: 'upgrade',
+        title: `Мистик апгрейд → ${wonItem.weapon} | ${wonItem.skinName}`,
+        spent: inputValue,
+        wonValue: wonItem.price,
+        success: mysticRes.won,
+        itemsWon: [wonItem],
+        timestamp: Date.now(),
+      });
+
+      refreshUserAchievementsAndXp(user, mysticRes.won ? 120 : 50);
+      siteStats.upgradesDone += 1;
+      saveAccountsStore();
+      broadcastWs('stats:update', siteStats);
+
+      sendUserSnapshotHeader(res, user);
+      res.json({
+        user,
+        mode: 'mystic',
+        chancePct: mysticRes.chancePct,
+        won: mysticRes.won,
+        winningSectorEndDeg: 0,
+        landedDeg: mysticRes.won ? 180 : 0,
+        wonItem,
+        leaderboard: buildLeaderboard(user),
+      });
+      return;
+    }
+
+    const guaranteedTarget = targetSkin!;
+    const chancePct = calculateUpgradeChance(
+      inputValue,
+      guaranteedTarget.basePrice,
+      levelInfo.upgradeLuckBonusPct
+    );
+    const rollPercent = Math.random() * 100;
+    const resolution = resolveUpgradeRoll(chancePct, rollPercent);
+
     let wonItem: InventoryItem | null = null;
 
     if (resolution.won) {
-      wonItem = createInventoryItem(targetSkin, 'upgrade', {
+      wonItem = createInventoryItem(guaranteedTarget, 'upgrade', {
         wear: 'FT',
         floatValue: 0.165,
         statTrak: false,
       });
-      wonItem.price = targetSkin.basePrice;
+      wonItem.price = guaranteedTarget.basePrice;
       user.inventory.unshift(wonItem);
       user.stats.upgradesWon += 1;
       user.quests = applyQuestEvent(user.quests, 'upgrade_win', 1);
 
       pushLiveDrop({
         id: `drop_upg_${wonItem.instanceId}`,
-        userName: user.settings.streamerMode ? 'Streamer' : user.name,
+        userName: user.settings.streamerMode ? 'Стример' : user.name,
         userAvatar: user.avatar,
         skinId: wonItem.skinId,
         weapon: wonItem.weapon,
@@ -1517,7 +1582,7 @@ export async function createApiRuntime(): Promise<ApiRuntime> {
     user.history.unshift({
       id: `hist_upg_${Date.now()}`,
       type: 'upgrade',
-      title: `Апгрейд → ${targetSkin.weapon} | ${targetSkin.skinName} (${chancePct}%)`,
+      title: `Апгрейд → ${guaranteedTarget.weapon} | ${guaranteedTarget.skinName} (${chancePct}%)`,
       spent: inputValue,
       wonValue: wonItem ? wonItem.price : 0,
       success: resolution.won,
@@ -1533,6 +1598,7 @@ export async function createApiRuntime(): Promise<ApiRuntime> {
     sendUserSnapshotHeader(res, user);
     res.json({
       user,
+      mode: 'classic',
       chancePct,
       won: resolution.won,
       winningSectorEndDeg: resolution.winningSectorEndDeg,
@@ -1585,7 +1651,7 @@ export async function createApiRuntime(): Promise<ApiRuntime> {
 
     pushLiveDrop({
       id: `drop_ctr_${outcome.resultItem.instanceId}`,
-      userName: user.settings.streamerMode ? 'Streamer' : user.name,
+      userName: user.settings.streamerMode ? 'Стример' : user.name,
       userAvatar: user.avatar,
       skinId: outcome.resultItem.skinId,
       weapon: outcome.resultItem.weapon,

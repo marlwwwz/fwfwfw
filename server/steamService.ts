@@ -55,14 +55,18 @@ export async function syncSteamSkinsCatalog(force = false): Promise<SteamCacheEn
 
         let matched = 0;
         const enriched = BASE_SKINS.map((skin) => {
-          const cleanSkin = skin.skinName
+          const baseMarketName = skin.marketHashName
+            .replace(/\s*\([^)]*\)\s*$/, '')
+            .replace(/^★\s*/, '')
+            .trim();
+          const cleanSkin = baseMarketName
             .replace(/ (Black Pearl|Emerald|Sapphire)$/i, '')
             .trim();
           const candidates = [
-            `${skin.weapon} | ${skin.skinName}`.toLowerCase(),
-            `★ ${skin.weapon} | ${skin.skinName}`.toLowerCase(),
-            `${skin.weapon} | ${cleanSkin}`.toLowerCase(),
-            `★ ${skin.weapon} | ${cleanSkin}`.toLowerCase(),
+            baseMarketName.toLowerCase(),
+            `★ ${baseMarketName}`.toLowerCase(),
+            cleanSkin.toLowerCase(),
+            `★ ${cleanSkin}`.toLowerCase(),
           ];
           const liveImg = candidates.map((c) => byName.get(c)).find(Boolean);
           if (liveImg) {

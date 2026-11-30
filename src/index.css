@@ -589,6 +589,123 @@
   animation: bb-wheel-flash-ring 1150ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+/* =========================================================
+   Animated BROWNBEAR Brand Crest & Mystic Upgrader Styles
+   ========================================================= */
+.bb-crest-plaque {
+  position: relative;
+  background: radial-gradient(
+    ellipse 78% 85% at 50% 50%,
+    rgba(36, 42, 54, 0.92) 0%,
+    rgba(22, 26, 33, 0.96) 65%,
+    rgba(16, 19, 25, 0.98) 100%
+  );
+  box-shadow:
+    0 12px 32px -12px rgba(0, 0, 0, 0.85),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.bb-crest-dotgrid {
+  background-image: radial-gradient(
+    circle,
+    rgba(226, 232, 240, 0.24) 1.2px,
+    transparent 1.3px
+  );
+  background-size: 9px 9px;
+  -webkit-mask-image: radial-gradient(
+    ellipse 72% 86% at 50% 50%,
+    #000 32%,
+    rgba(0, 0, 0, 0.45) 68%,
+    transparent 100%
+  );
+  mask-image: radial-gradient(
+    ellipse 72% 86% at 50% 50%,
+    #000 32%,
+    rgba(0, 0, 0, 0.45) 68%,
+    transparent 100%
+  );
+}
+
+@keyframes bb-crest-chase {
+  0% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: -740;
+  }
+}
+
+.bb-crest-tracer {
+  stroke-dasharray: 84 286;
+  animation: bb-crest-chase 3.8s linear infinite;
+}
+
+.bb-crest-tracer-soft {
+  stroke-dasharray: 140 230;
+  animation: bb-crest-chase 3.8s linear infinite;
+  opacity: 0.42;
+}
+
+.bb-mystic-roulette-mask {
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(0, 0, 0, 0.85) 14%,
+    #000 28%,
+    #000 72%,
+    rgba(0, 0, 0, 0.85) 86%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(0, 0, 0, 0.85) 14%,
+    #000 28%,
+    #000 72%,
+    rgba(0, 0, 0, 0.85) 86%,
+    transparent 100%
+  );
+}
+
+@keyframes bb-mystic-orbit {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+.bb-mystic-orbit {
+  animation: bb-mystic-orbit 12s linear infinite;
+}
+
+@keyframes bb-mystic-cinema-green {
+  0%, 48%, 100% {
+    opacity: 0.03;
+  }
+  24% {
+    opacity: 1;
+  }
+}
+
+@keyframes bb-mystic-cinema-red {
+  0%, 50%, 98%, 100% {
+    opacity: 0.03;
+  }
+  74% {
+    opacity: 1;
+  }
+}
+
+.bb-mystic-cinema-green {
+  animation: bb-mystic-cinema-green 4.8s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+.bb-mystic-cinema-red {
+  animation: bb-mystic-cinema-red 4.8s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .bb-tile-3d,
   .bb-tile-3d::before,
@@ -600,7 +717,12 @@
   .bb-wheel-sheen-win,
   .bb-wheel-sheen-loss,
   .bb-wheel-ring-win,
-  .bb-wheel-ring-loss {
+  .bb-wheel-ring-loss,
+  .bb-crest-tracer,
+  .bb-crest-tracer-soft,
+  .bb-mystic-orbit,
+  .bb-mystic-cinema-green,
+  .bb-mystic-cinema-red {
     animation: none !important;
     transition: none !important;
   }
@@ -609,3 +731,4 @@
     transform: none !important;
   }
 }
+

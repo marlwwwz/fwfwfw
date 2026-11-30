@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Info, Search, Sparkles, Trash2, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { InventoryItem, RarityTier } from '../types';
-import { RARITY_META } from '../lib/gameRules';
+import { formatWearRu, RARITY_META } from '../lib/gameRules';
 import { WeaponArtwork } from './WeaponArtwork';
 import { BearCoinIcon, WeaponSilhouette } from './BrandAssets';
 import { useSoundEffects } from '../hooks/useSoundEffects';
@@ -183,7 +183,7 @@ export function ContractsView({
                 </div>
                 <div className="text-base font-bold text-white">
                   {result.item.weapon} | {result.item.skinName}{' '}
-                  <span className="text-slate-300">[{result.item.wear}]</span>
+                  <span className="text-slate-300">[{formatWearRu(result.item.wear)}]</span>
                 </div>
                 <div className="font-mono-num text-xs text-slate-300 flex flex-wrap items-center gap-1.5">
                   <span>Вложено: {result.totalInput.toLocaleString('ru-RU')}</span>

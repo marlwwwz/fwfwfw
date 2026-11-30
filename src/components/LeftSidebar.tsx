@@ -29,7 +29,7 @@ const NAV_ITEMS: Array<{
 }> = [
   { id: 'home', label: 'Главная', icon: Play },
   { id: 'cases', label: 'Кейсы', icon: Briefcase },
-  { id: 'upgrader', label: 'Апгрейдер', icon: ChevronsUp, badge: 'UPDATED' },
+  { id: 'upgrader', label: 'Апгрейдер', icon: ChevronsUp, badge: 'ОБНОВЛЕНО' },
   { id: 'contracts', label: 'Контракты', icon: FileText },
 ];
 

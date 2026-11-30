@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Bell, ChevronRight, Crown, Crosshair, Plus, Sparkles } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { LiveDropEvent, UserProfile } from '../types';
-import { calculateLevelInfo, RARITY_META } from '../lib/gameRules';
+import { calculateLevelInfo, formatWearRu, RARITY_META } from '../lib/gameRules';
 import { WeaponArtwork } from './WeaponArtwork';
 import { BearCoinIcon, ChickenCoinIcon } from './BrandAssets';
 import { AnimatedBalance } from './AnimatedBalance';
@@ -228,7 +228,7 @@ export function RightFeedSidebar({
                   </div>
                   <div className="text-[11px] font-bold text-white truncate mt-0.5 leading-tight">
                     {drop.skinName}{' '}
-                    <span className="font-semibold text-slate-300">[{drop.wear}]</span>
+                    <span className="font-semibold text-slate-300">[{formatWearRu(drop.wear)}]</span>
                   </div>
                   <div className="flex items-center justify-between mt-1 text-[10px] font-mono-num">
                     <span className="text-[#7e8694] truncate max-w-[85px]">{drop.userName}</span>
