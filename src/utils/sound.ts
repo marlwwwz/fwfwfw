@@ -8,10 +8,49 @@ let globalSoundEnabled = true;
 let customSoundUrlMap: Partial<Record<CustomSoundSlot, string>> = {};
 let manifestLoaded = false;
 const decodedBuffers = new Map<string, AudioBuffer>();
+const rawAudioBytes = new Map<string, ArrayBuffer>();
 const pendingLoads = new Set<string>();
 
 // Active HTMLAudioElements per slot for restart-from-zero re-trigger rule
 const activeAudioElements = new Map<CustomSoundSlot, HTMLAudioElement>();
+let noiseClickBuffer: AudioBuffer | null = null;
+
+function ensureNoiseClickBuffer(ctx: AudioContext): AudioBuffer | null {
+  if (noiseClickBuffer && noiseClickBuffer.sampleRate === ctx.sampleRate) {
+    return noiseClickBuffer;
+  }
+  try {
+    const length = Math.max(128, Math.floor(ctx.sampleRate * 0.024));
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      const env = Math.exp(-i / (ctx.sampleRate * 0.0045));
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    noiseClickBuffer = buffer;
+    return noiseClickBuffer;
+  } catch {
+    return null;
+  }
+}
+
+function preloadSoundUrl(url: string, ctx: AudioContext | null) {
+  if (!ctx || !url || decodedBuffers.has(url) || pendingLoads.has(url)) return;
+  pendingLoads.add(url);
+
+  const cachedBytes = rawAudioBytes.get(url);
+  const bytesPromise = cachedBytes
+    ? Promise.resolve(cachedBytes.slice(0))
+    : fetch(url).then((r) => r.arrayBuffer());
+
+  void bytesPromise
+    .then((buf) => ctx.decodeAudioData(buf))
+    .then((decoded) => {
+      if (decoded) decodedBuffers.set(url, decoded);
+    })
+    .catch(() => {})
+    .finally(() => pendingLoads.delete(url));
+}
 
 export function setSoundVolume(vol: number) {
   globalVolume = Math.max(0, Math.min(1, vol));
@@ -38,6 +77,19 @@ export async function initCustomSoundManifest(): Promise<void> {
     const data = (await resp.json()) as { files?: Partial<Record<CustomSoundSlot, string>> };
     if (data.files) {
       customSoundUrlMap = data.files;
+      Object.values(data.files).forEach((url) => {
+        if (!url) return;
+        if (audioCtx) {
+          preloadSoundUrl(url, audioCtx);
+        } else if (!rawAudioBytes.has(url)) {
+          void fetch(url)
+            .then((r) => (r.ok ? r.arrayBuffer() : null))
+            .then((buf) => {
+              if (buf) rawAudioBytes.set(url, buf);
+            })
+            .catch(() => {});
+        }
+      });
     }
   } catch {
     // Fallback purely to built-in Web Audio synthesis
@@ -56,6 +108,14 @@ function getCtx(): AudioContext | null {
   }
   if (audioCtx && audioCtx.state === 'suspended') {
     void audioCtx.resume().catch(() => {});
+  }
+  if (audioCtx) {
+    const ctx = audioCtx;
+    Object.values(customSoundUrlMap).forEach((url) => {
+      if (url && !decodedBuffers.has(url) && !pendingLoads.has(url)) {
+        preloadSoundUrl(url, ctx);
+      }
+    });
   }
   return audioCtx;
 }
@@ -191,17 +251,69 @@ export function playTickSound(pitch = 680) {
   if (!ctx) return;
 
   const now = ctx.currentTime;
+  const ratio = Math.max(0.78, Math.min(1.25, pitch / 680));
+
+  // Layer 1: Crisp CS:GO mechanical plastic/metal detent click (bandpass noise burst)
+  const clickBuf = ensureNoiseClickBuffer(ctx);
+  if (clickBuf) {
+    const noise = ctx.createBufferSource();
+    noise.buffer = clickBuf;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(2450 * ratio, now);
+    bp.Q.setValueAtTime(2.8, now);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.14 * globalVolume, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.014);
+    noise.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + 0.018);
+  }
+
+  // Layer 2: Short resonant wooden/polymer flap notch body
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
   osc.type = 'triangle';
-  osc.frequency.setValueAtTime(pitch, now);
-  osc.frequency.exponentialRampToValueAtTime(pitch * 0.58, now + 0.032);
-  gain.gain.setValueAtTime(0.075 * globalVolume, now);
-  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.038);
+  osc.frequency.setValueAtTime(980 * ratio, now);
+  osc.frequency.exponentialRampToValueAtTime(340 * ratio, now + 0.018);
+  gain.gain.setValueAtTime(0.072 * globalVolume, now);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.022);
   osc.connect(gain);
   gain.connect(ctx.destination);
   osc.start(now);
-  osc.stop(now + 0.04);
+  osc.stop(now + 0.024);
+}
+
+export function playCaseLockSound() {
+  const ctx = getCtx();
+  if (!ctx) return;
+
+  const now = ctx.currentTime;
+  const thump = ctx.createOscillator();
+  const thumpGain = ctx.createGain();
+  thump.type = 'sine';
+  thump.frequency.setValueAtTime(175, now);
+  thump.frequency.exponentialRampToValueAtTime(64, now + 0.09);
+  thumpGain.gain.setValueAtTime(0.14 * globalVolume, now);
+  thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+  thump.connect(thumpGain);
+  thumpGain.connect(ctx.destination);
+  thump.start(now);
+  thump.stop(now + 0.12);
+
+  const latch = ctx.createOscillator();
+  const latchGain = ctx.createGain();
+  latch.type = 'triangle';
+  latch.frequency.setValueAtTime(2150, now);
+  latch.frequency.exponentialRampToValueAtTime(920, now + 0.028);
+  latchGain.gain.setValueAtTime(0.08 * globalVolume, now);
+  latchGain.gain.exponentialRampToValueAtTime(0.001, now + 0.032);
+  latch.connect(latchGain);
+  latchGain.connect(ctx.destination);
+  latch.start(now);
+  latch.stop(now + 0.035);
 }
 
 export function playGoodWinSound() {
@@ -260,6 +372,39 @@ export function playLegendaryWinSound() {
     gain.connect(ctx.destination);
     osc.start(start);
     osc.stop(start + 0.58);
+  });
+}
+
+export function playCommonCaseDropSound() {
+  if (tryPlayCustomSound('case_win_bad')) return;
+  const ctx = getCtx();
+  if (!ctx) return;
+
+  const now = ctx.currentTime;
+  const sub = ctx.createOscillator();
+  const subGain = ctx.createGain();
+  sub.type = 'sine';
+  sub.frequency.setValueAtTime(130, now);
+  sub.frequency.exponentialRampToValueAtTime(72, now + 0.28);
+  subGain.gain.setValueAtTime(0.14 * globalVolume, now);
+  subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+  sub.connect(subGain);
+  subGain.connect(ctx.destination);
+  sub.start(now);
+  sub.stop(now + 0.32);
+
+  [392.0, 493.88].forEach((freq, idx) => {
+    const start = now + idx * 0.055;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, start);
+    gain.gain.setValueAtTime(0.085 * globalVolume, start);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.32);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + 0.34);
   });
 }
 

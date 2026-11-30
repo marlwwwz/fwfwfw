@@ -89,7 +89,11 @@ export default function App() {
         headers.Authorization = `Bearer ${authToken}`;
         const savedSnapshot = window.localStorage.getItem(USER_SNAPSHOT_STORAGE_KEY);
         if (savedSnapshot) {
-          headers['X-BB-Snapshot'] = savedSnapshot;
+          if (savedSnapshot.length <= 6500) {
+            headers['X-BB-Snapshot'] = savedSnapshot;
+          } else {
+            window.localStorage.removeItem(USER_SNAPSHOT_STORAGE_KEY);
+          }
         }
       }
       const resp = await fetch(url, {

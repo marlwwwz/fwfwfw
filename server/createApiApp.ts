@@ -2,6 +2,7 @@ import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import express from 'express';
 import {
   CASES_CATALOG,
@@ -140,15 +141,63 @@ function createSteamTicket(steamId: string, name: string, avatar: string): strin
   return signHmacPayload('bbt1', claims);
 }
 
+function signCompressedSnapshot(compact: UserProfile): string {
+  const compressed = zlib.deflateRawSync(Buffer.from(JSON.stringify(compact), 'utf8'));
+  const b64 = compressed.toString('base64url');
+  const sig = crypto.createHmac('sha256', getHmacSecret()).update(`bbs2.${b64}`).digest('hex');
+  return `bbs2.${b64}.${sig}`;
+}
+
 function signUserSnapshot(user: UserProfile): string {
-  const compact: UserProfile = {
+  const limits: Array<[number, number, number, number]> = [
+    [120, 40, 30, 20],
+    [60, 20, 15, 10],
+    [25, 10, 10, 5],
+    [8, 4, 4, 3],
+    [0, 0, 0, 0],
+  ];
+  for (const [invMax, histMax, payMax, notifMax] of limits) {
+    const compact: UserProfile = {
+      ...user,
+      inventory: user.inventory.slice(0, invMax),
+      history: user.history.slice(0, histMax),
+      payments: user.payments.slice(0, payMax),
+      notifications: user.notifications.slice(0, notifMax),
+    };
+    const token = signCompressedSnapshot(compact);
+    if (token.length <= 6000) return token;
+  }
+  return signCompressedSnapshot({
     ...user,
-    inventory: user.inventory.slice(0, 120),
-    history: user.history.slice(0, 40),
-    payments: user.payments.slice(0, 30),
-    notifications: user.notifications.slice(0, 20),
-  };
-  return signHmacPayload('bbs1', compact);
+    inventory: [],
+    history: [],
+    payments: [],
+    notifications: [],
+  });
+}
+
+function verifyUserSnapshot(token: string): UserProfile | null {
+  if (token.startsWith('bbs2.')) {
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const [, b64, sig] = parts;
+    const expectedSig = crypto
+      .createHmac('sha256', getHmacSecret())
+      .update(`bbs2.${b64}`)
+      .digest('hex');
+    const sigBuf = Buffer.from(sig, 'utf8');
+    const expBuf = Buffer.from(expectedSig, 'utf8');
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+      return null;
+    }
+    try {
+      const jsonStr = zlib.inflateRawSync(Buffer.from(b64, 'base64url')).toString('utf8');
+      return JSON.parse(jsonStr) as UserProfile;
+    } catch {
+      return null;
+    }
+  }
+  return verifyHmacPayload<UserProfile>(token, 'bbs1');
 }
 
 interface PendingSteamAuth {
@@ -519,7 +568,7 @@ export async function createApiRuntime(): Promise<ApiRuntime> {
       // Serverless cold-start recovery: check HMAC-signed snapshot header first
       const snapshotHeader = req.headers['x-bb-snapshot'];
       if (typeof snapshotHeader === 'string' && snapshotHeader.length > 0) {
-        const restored = verifyHmacPayload<UserProfile>(snapshotHeader, 'bbs1');
+        const restored = verifyUserSnapshot(snapshotHeader);
         if (restored && restored.id === claims.uid) {
           user = restored;
           usersById.set(user.id, user);
@@ -1140,7 +1189,7 @@ export async function createApiRuntime(): Promise<ApiRuntime> {
     if (!user) {
       const snapshotHeader = req.headers['x-bb-snapshot'];
       if (typeof snapshotHeader === 'string' && snapshotHeader.length > 0) {
-        const restored = verifyHmacPayload<UserProfile>(snapshotHeader, 'bbs1');
+        const restored = verifyUserSnapshot(snapshotHeader);
         if (restored && restored.id === userId) {
           restored.name = claims.name;
           restored.avatar = claims.avatar;

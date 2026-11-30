@@ -5,6 +5,7 @@
 export type SoundEventType =
   | 'case_open'
   | 'case_tick'
+  | 'case_lock'
   | 'case_win'
   | 'case_win_good'
   | 'case_win_legendary'

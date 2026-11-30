@@ -4,10 +4,12 @@ import {
   calculateContractResult,
   calculateLevelInfo,
   calculateUpgradeChance,
+  computeCaseReelProgress,
   computeDepositTotals,
   computeFortuneWheelTargetRotation,
   createInventoryItem,
   evaluateHourlyDepositLimit,
+  getCaseReelRowSplit,
   getWheelPointAtTopFlapper,
   isDegInUpgradeWinZone,
   isRareSkinRarity,
@@ -227,4 +229,25 @@ test('isRareSkinRarity and shouldTriggerConfettiForCaseDrop detect rare skins ac
 
   assert.equal(shouldTriggerConfettiForCaseDrop([{ rarity: 'milspec' }, { rarity: 'industrial' }]), false);
   assert.equal(shouldTriggerConfettiForCaseDrop([{ rarity: 'milspec' }, { rarity: 'covert' }]), true);
+});
+
+test('computeCaseReelProgress decelerates smoothly from 0 to 1 and getCaseReelRowSplit formats 1-5 lanes', () => {
+  assert.equal(computeCaseReelProgress(0, 7200), 0);
+  assert.equal(computeCaseReelProgress(7200, 7200), 1);
+  assert.equal(computeCaseReelProgress(9000, 7200), 1);
+
+  const p25 = computeCaseReelProgress(1800, 7200);
+  const p50 = computeCaseReelProgress(3600, 7200);
+  const p75 = computeCaseReelProgress(5400, 7200);
+  assert.ok(p25 > 0.5 && p25 < 0.65);
+  assert.ok(p50 > 0.8 && p50 < 0.9);
+  assert.ok(p75 > 0.96 && p75 < 0.99);
+  // Monotonically decelerating increments
+  assert.ok(p25 - 0 > p50 - p25 && p50 - p25 > p75 - p50 && p75 - p50 > 1 - p75);
+
+  assert.deepEqual(getCaseReelRowSplit(1), [1]);
+  assert.deepEqual(getCaseReelRowSplit(2), [2]);
+  assert.deepEqual(getCaseReelRowSplit(3), [2, 1]);
+  assert.deepEqual(getCaseReelRowSplit(4), [2, 2]);
+  assert.deepEqual(getCaseReelRowSplit(5), [3, 2]);
 });

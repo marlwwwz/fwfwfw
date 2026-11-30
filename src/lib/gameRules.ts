@@ -447,3 +447,31 @@ export function isRareSkinRarity(rarity: RarityTier): boolean {
 export function shouldTriggerConfettiForCaseDrop(items: ReadonlyArray<{ rarity: RarityTier }>): boolean {
   return items.some((item) => isRareSkinRarity(item.rarity));
 }
+
+export const CSGO_REEL_DURATION_MS = 7200;
+
+/**
+ * CS:GO-authentic case roulette deceleration curve:
+ * fast initial blur, smooth mid-roll slowdown, and agonizingly slow final crawl.
+ */
+export function computeCaseReelProgress(
+  elapsedMs: number,
+  durationMs: number = CSGO_REEL_DURATION_MS
+): number {
+  if (durationMs <= 0) return 1;
+  const t = Math.max(0, Math.min(1, elapsedMs / durationMs));
+  return 1 - Math.pow(1 - t, 2.85);
+}
+
+/**
+ * Row distribution for simultaneous multi-case opening (1..5 lanes):
+ * 1 -> [1], 2 -> [2], 3 -> [2, 1], 4 -> [2, 2], 5 -> [3, 2]
+ */
+export function getCaseReelRowSplit(count: number): number[] {
+  const n = Math.max(1, Math.min(5, Math.floor(count)));
+  if (n === 1) return [1];
+  if (n === 2) return [2];
+  if (n === 3) return [2, 1];
+  if (n === 4) return [2, 2];
+  return [3, 2];
+}

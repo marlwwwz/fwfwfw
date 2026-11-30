@@ -20,7 +20,13 @@ import type {
   SiteStats,
   SkinDefinition,
 } from '../types';
-import { RARITY_META, shouldTriggerConfettiForCaseDrop } from '../lib/gameRules';
+import {
+  computeCaseReelProgress,
+  CSGO_REEL_DURATION_MS,
+  getCaseReelRowSplit,
+  RARITY_META,
+  shouldTriggerConfettiForCaseDrop,
+} from '../lib/gameRules';
 import { ThreeCaseStage } from './ThreeCaseStage';
 import { WeaponArtwork } from './WeaponArtwork';
 import { useSoundEffects } from '../hooks/useSoundEffects';
@@ -42,8 +48,30 @@ interface CasesViewProps {
 
 type OpeningPhase = 'preview' | 'shaking' | 'spinning' | 'reveal';
 
-const WIN_INDEX = 38;
-const STRIP_LENGTH = 46;
+interface CaseReelData {
+  index: number;
+  wonItem: InventoryItem;
+  strip: SkinDefinition[];
+  jitterRatio: number;
+  durationOffsetMs: number;
+}
+
+const WIN_INDEX = 64;
+const STRIP_LENGTH = 76;
+const SHAKE_DURATION_MS = 1200;
+const LOCK_PAUSE_MS = 680;
+
+function getReelGeometry(count: number, isMobile: boolean) {
+  if (isMobile) {
+    return count === 1
+      ? { cardW: 120, cardH: 112, gap: 8, lensSize: 184 }
+      : { cardW: 96, cardH: 92, gap: 6, lensSize: 148 };
+  }
+  if (count === 1) return { cardW: 142, cardH: 132, gap: 10, lensSize: 224 };
+  if (count === 2) return { cardW: 126, cardH: 118, gap: 8, lensSize: 196 };
+  if (count <= 4) return { cardW: 116, cardH: 110, gap: 8, lensSize: 182 };
+  return { cardW: 106, cardH: 100, gap: 6, lensSize: 166 };
+}
 
 function getSkinFlavorText(weapon: string, rarity: InventoryItem['rarity']): string {
   if (rarity === 'gold') {
@@ -64,7 +92,6 @@ export function CasesView({
   balance,
   selectedCaseId,
   siteStats,
-  onNavigate,
   onSelectCase,
   onOpenCasesApi,
   onSellItemsApi,
@@ -78,10 +105,10 @@ export function CasesView({
 
   const [openCount, setOpenCount] = useState(1);
   const [phase, setPhase] = useState<OpeningPhase>('preview');
-  const [rouletteStrip, setRouletteStrip] = useState<SkinDefinition[]>([]);
-  const [stripOffsetPx, setStripOffsetPx] = useState(0);
-  const [miniOffsetPx, setMiniOffsetPx] = useState(0);
+  const [reels, setReels] = useState<CaseReelData[]>([]);
   const [wonItems, setWonItems] = useState<InventoryItem[]>([]);
+  const [soldInstanceIds, setSoldInstanceIds] = useState<Set<string>>(() => new Set());
+  const [sellingId, setSellingId] = useState<string | null>(null);
   const [activeRevealIdx, setActiveRevealIdx] = useState(0);
   const [hoveredSkinId, setHoveredSkinId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -92,13 +119,21 @@ export function CasesView({
   const [spinRarityColor, setSpinRarityColor] = useState<string | null>(null);
 
   const timersRef = useRef<number[]>([]);
+  const rafRef = useRef<number>(0);
   const pendingItemsRef = useRef<InventoryItem[]>([]);
-  const reelContainerRef = useRef<HTMLDivElement | null>(null);
-  const miniContainerRef = useRef<HTMLDivElement | null>(null);
+  const reelViewportRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const reelTrackRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const lastTickCardIdxRef = useRef<number>(-1);
+  const lastTickSoundAtRef = useRef<number>(0);
+  const lockPlayedRef = useRef<boolean>(false);
 
   const clearAllTimers = () => {
     timersRef.current.forEach((id) => window.clearTimeout(id));
     timersRef.current = [];
+    if (rafRef.current) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = 0;
+    }
   };
 
   useEffect(() => {
@@ -112,10 +147,10 @@ export function CasesView({
     setPhase('preview');
     setSpotlightStage('idle');
     setSpinRarityColor(null);
-    setRouletteStrip([]);
-    setStripOffsetPx(0);
-    setMiniOffsetPx(0);
+    setReels([]);
     setWonItems([]);
+    setSoldInstanceIds(new Set());
+    setSellingId(null);
     setActiveRevealIdx(0);
     setErrorMsg(null);
   }, [selectedCaseId]);
@@ -155,6 +190,8 @@ export function CasesView({
     clearAllTimers();
     setSpotlightStage('idle');
     setWonItems(items);
+    setSoldInstanceIds(new Set());
+    setSellingId(null);
     setActiveRevealIdx(0);
     setPhase('reveal');
     const hasGoldOrCovert = items.some((it) => it.rarity === 'gold' || it.rarity === 'covert');
@@ -174,11 +211,104 @@ export function CasesView({
     }
   };
 
+  // Drive all CS:GO reel strips via a single 60fps requestAnimationFrame loop with frame-accurate audio ticks
+  useEffect(() => {
+    if (phase !== 'spinning' || reels.length === 0) return;
+
+    const isMobile = typeof window !== 'undefined' && window.innerWidth < 640;
+    const { cardW, gap } = getReelGeometry(reels.length, isMobile);
+    const step = cardW + gap;
+    const maxReelDuration = reels.reduce(
+      (max, r) => Math.max(max, CSGO_REEL_DURATION_MS + r.durationOffsetMs),
+      CSGO_REEL_DURATION_MS
+    );
+
+    const spinStartPerf = performance.now();
+    lastTickCardIdxRef.current = -1;
+    lastTickSoundAtRef.current = 0;
+    lockPlayedRef.current = false;
+
+    // Pre-measure viewport widths on start so loop avoids layout thrashing
+    const viewportWidths = reels.map(
+      (_, idx) => reelViewportRefs.current[idx]?.clientWidth || (reels.length === 1 ? 680 : 340)
+    );
+
+    let stageFlag: 'sweep' | 'locking' | 'locked' = 'sweep';
+
+    const stepFrame = (now: number) => {
+      const elapsed = now - spinStartPerf;
+
+      if (elapsed >= 5600 && stageFlag !== 'locked') {
+        stageFlag = 'locked';
+        setSpotlightStage('locked');
+      } else if (elapsed >= 3600 && elapsed < 5600 && stageFlag !== 'locking') {
+        stageFlag = 'locking';
+        setSpotlightStage('locking');
+      }
+
+      for (let r = 0; r < reels.length; r++) {
+        const reel = reels[r];
+        const trackEl = reelTrackRefs.current[r];
+        if (!trackEl) continue;
+
+        const containerW = viewportWidths[r];
+        const startPx = Math.max(0, 1 * step + cardW / 2 - containerW / 2);
+        const targetPx = Math.max(
+          0,
+          WIN_INDEX * step + cardW / 2 - containerW / 2 + reel.jitterRatio * cardW
+        );
+        const reelDur = CSGO_REEL_DURATION_MS + reel.durationOffsetMs;
+        const progress = computeCaseReelProgress(elapsed, reelDur);
+        const curPx = startPx + (targetPx - startPx) * progress;
+
+        trackEl.style.transform = `translate3d(-${curPx.toFixed(2)}px, 0, 0)`;
+
+        if (r === 0) {
+          const cardIdxAtNeedle = Math.floor((curPx + containerW / 2) / step);
+          if (lastTickCardIdxRef.current === -1) {
+            lastTickCardIdxRef.current = cardIdxAtNeedle;
+          } else if (cardIdxAtNeedle !== lastTickCardIdxRef.current) {
+            lastTickCardIdxRef.current = cardIdxAtNeedle;
+            if (now - lastTickSoundAtRef.current >= 28) {
+              lastTickSoundAtRef.current = now;
+              const pitch = Math.round(620 + (1 - progress) * 145);
+              triggerSound('case_tick', { pitch });
+            }
+          }
+        }
+      }
+
+      if (elapsed < maxReelDuration) {
+        rafRef.current = window.requestAnimationFrame(stepFrame);
+      } else {
+        if (!lockPlayedRef.current) {
+          lockPlayedRef.current = true;
+          triggerSound('case_lock');
+        }
+        const revealTimer = window.setTimeout(() => {
+          finalizeReveal(pendingItemsRef.current);
+        }, LOCK_PAUSE_MS);
+        timersRef.current.push(revealTimer);
+      }
+    };
+
+    rafRef.current = window.requestAnimationFrame(stepFrame);
+
+    return () => {
+      if (rafRef.current) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = 0;
+      }
+    };
+  }, [phase, reels]);
+
   const handleOpenCase = async () => {
     if (!activeCase || phase === 'shaking' || phase === 'spinning') return;
     clearAllTimers();
     setErrorMsg(null);
     setWonItems([]);
+    setSoldInstanceIds(new Set());
+    setSellingId(null);
     setActiveRevealIdx(0);
 
     try {
@@ -190,71 +320,46 @@ export function CasesView({
       const casePool = activeCase.drops
         .map((d) => skinsById.get(d.skinId))
         .filter((s): s is SkinDefinition => Boolean(s));
-      const bestDrop = [...items].sort((a, b) => b.price - a.price)[0];
-      const winSkin = skinsById.get(bestDrop.skinId) ?? casePool[0];
+      const teasePool = casePool.filter(
+        (s) => s.rarity === 'gold' || s.rarity === 'covert' || s.rarity === 'classified'
+      );
 
-      const strip: SkinDefinition[] = [];
-      for (let i = 0; i < STRIP_LENGTH; i++) {
-        if (i === WIN_INDEX) {
-          strip.push(winSkin);
-        } else {
-          strip.push(casePool[Math.floor(Math.random() * casePool.length)]);
+      const builtReels: CaseReelData[] = items.map((wonItem, reelIdx) => {
+        const winSkin = skinsById.get(wonItem.skinId) ?? casePool[0];
+        const strip: SkinDefinition[] = [];
+        for (let i = 0; i < STRIP_LENGTH; i++) {
+          if (i === WIN_INDEX) {
+            strip.push(winSkin);
+          } else if (
+            (i === WIN_INDEX - 1 || i === WIN_INDEX + 1) &&
+            teasePool.length > 0 &&
+            Math.random() < 0.35
+          ) {
+            strip.push(teasePool[Math.floor(Math.random() * teasePool.length)]);
+          } else {
+            strip.push(casePool[Math.floor(Math.random() * casePool.length)]);
+          }
         }
-      }
+        return {
+          index: reelIdx,
+          wonItem,
+          strip,
+          jitterRatio: (Math.random() * 0.52 - 0.26),
+          durationOffsetMs: reelIdx === 0 ? 0 : Math.round(Math.random() * 220 - 110),
+        };
+      });
 
-      setRouletteStrip(strip);
-      setStripOffsetPx(0);
-      setMiniOffsetPx(0);
-      setSpinRarityColor(RARITY_META[winSkin.rarity].color);
+      const bestDrop = [...items].sort((a, b) => b.price - a.price)[0];
+      setReels(builtReels);
+      setSpinRarityColor(RARITY_META[bestDrop.rarity].color);
       setSpotlightStage('idle');
       setPhase('shaking');
       triggerSound('case_open');
 
       const spinStartTimer = window.setTimeout(() => {
-        setPhase('spinning');
         setSpotlightStage('sweep');
-
-        // Escalate dynamic rarity spotlight intensity as roulette decelerates onto WIN_INDEX
-        const lockWarnTimer = window.setTimeout(() => setSpotlightStage('locking'), 1450);
-        const lockFinalTimer = window.setTimeout(() => setSpotlightStage('locked'), 2450);
-        timersRef.current.push(lockWarnTimer, lockFinalTimer);
-
-        const tickIntervals = [
-          90, 170, 260, 360, 480, 620, 790, 990, 1230, 1520, 1860, 2240, 2680,
-        ];
-        tickIntervals.forEach((ms, idx) => {
-          const t = window.setTimeout(
-            () => triggerSound('case_tick', { pitch: 600 + idx * 20 }),
-            ms
-          );
-          timersRef.current.push(t);
-        });
-
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => {
-            const isMobile = window.innerWidth < 640;
-            const cardW = isMobile ? 136 : 164;
-            const gap = 12;
-            const step = cardW + gap;
-            const containerW = reelContainerRef.current?.clientWidth || (isMobile ? 340 : 920);
-            const jitter = Math.random() * 44 - 22;
-            const targetPx = Math.max(0, WIN_INDEX * step + cardW / 2 - containerW / 2 + jitter);
-            setStripOffsetPx(targetPx);
-
-            const miniCardW = 88;
-            const miniGap = 8;
-            const miniStep = miniCardW + miniGap;
-            const miniW = miniContainerRef.current?.clientWidth || 472;
-            const miniTarget = Math.max(0, WIN_INDEX * miniStep + miniCardW / 2 - miniW / 2);
-            setMiniOffsetPx(miniTarget);
-          });
-        });
-
-        const revealTimer = window.setTimeout(() => {
-          finalizeReveal(pendingItemsRef.current);
-        }, 3250);
-        timersRef.current.push(revealTimer);
-      }, 850);
+        setPhase('spinning');
+      }, SHAKE_DURATION_MS);
 
       timersRef.current.push(spinStartTimer);
     } catch (err) {
@@ -268,26 +373,49 @@ export function CasesView({
     finalizeReveal(pendingItemsRef.current);
   };
 
-  const handleSellWon = async () => {
-    if (wonItems.length === 0) return;
-    const total = Math.round(wonItems.reduce((s, i) => s + i.price, 0) * 100) / 100;
-    const count = wonItems.length;
-    await onSellItemsApi(wonItems.map((i) => i.instanceId));
-    setWonItems([]);
-    setRouletteStrip([]);
-    setPhase('preview');
-    setSellToast({ amount: total, count });
+  const showSellToast = (amount: number, count: number) => {
+    setSellToast({ amount, count });
     const toastTimer = window.setTimeout(() => {
       setSellToast(null);
     }, 3600);
     timersRef.current.push(toastTimer);
   };
 
+  const handleSellSingleWon = async (item: InventoryItem) => {
+    if (soldInstanceIds.has(item.instanceId) || sellingId) return;
+    setSellingId(item.instanceId);
+    try {
+      await onSellItemsApi([item.instanceId]);
+      setSoldInstanceIds((prev) => {
+        const next = new Set(prev);
+        next.add(item.instanceId);
+        return next;
+      });
+      showSellToast(item.price, 1);
+    } finally {
+      setSellingId(null);
+    }
+  };
+
+  const handleSellWon = async () => {
+    const unsold = wonItems.filter((i) => !soldInstanceIds.has(i.instanceId));
+    if (unsold.length === 0) return;
+    const total = Math.round(unsold.reduce((s, i) => s + i.price, 0) * 100) / 100;
+    const count = unsold.length;
+    await onSellItemsApi(unsold.map((i) => i.instanceId));
+    setWonItems([]);
+    setSoldInstanceIds(new Set());
+    setReels([]);
+    setPhase('preview');
+    showSellToast(total, count);
+  };
+
   const handleBackToCatalog = () => {
     clearAllTimers();
     pendingItemsRef.current = [];
     setWonItems([]);
-    setRouletteStrip([]);
+    setSoldInstanceIds(new Set());
+    setReels([]);
     setPhase('preview');
     onSelectCase(null);
   };
@@ -297,9 +425,192 @@ export function CasesView({
     const totalWeight = activeCase.drops.reduce((s, d) => s + d.weight, 0);
     const bestWon = [...wonItems].sort((a, b) => b.price - a.price)[0];
     const showcaseItem = wonItems[activeRevealIdx] ?? bestWon ?? null;
-    const totalWonValue = wonItems.reduce((s, i) => s + i.price, 0);
+    const unsoldWonItems = wonItems.filter((i) => !soldInstanceIds.has(i.instanceId));
+    const totalUnsoldValue =
+      Math.round(unsoldWonItems.reduce((s, i) => s + i.price, 0) * 100) / 100;
 
-    // Phase 4: Full-Viewport 4K Win Reveal (matches Video 1 00:39-00:43 & 01:00-01:01)
+    // Phase 4A: Multi-Drop Arena Reveal (matches Screenshot 3 — popped cards in row formation with individual sell buttons)
+    if (phase === 'reveal' && wonItems.length > 1) {
+      const rowCounts = getCaseReelRowSplit(wonItems.length);
+      const itemRows: InventoryItem[][] = [];
+      let cursor = 0;
+      for (const rc of rowCounts) {
+        itemRows.push(wonItems.slice(cursor, cursor + rc));
+        cursor += rc;
+      }
+
+      return (
+        <div
+          data-testid="case-win-reveal"
+          className="relative min-h-[calc(100vh-3rem)] px-4 md:px-8 py-6 pb-20 md:pb-8 flex flex-col items-center justify-center overflow-hidden z-10"
+        >
+          {/* Blurred 3D Case Arena Backdrop */}
+          <div className="pointer-events-none absolute inset-0 overflow-hidden">
+            <div className="w-full h-full flex items-center justify-center opacity-75 blur-[5px] scale-[1.06]">
+              <ThreeCaseStage
+                caseId={activeCase.id}
+                caseName={activeCase.name}
+                boxColor={activeCase.boxColor}
+                emblemColor={activeCase.emblemColor}
+                emblemLabel={activeCase.emblemLabel}
+                phase="opened"
+                wonRarityColor={bestWon ? RARITY_META[bestWon.rarity].color : undefined}
+              />
+            </div>
+            <div className="absolute inset-0 bg-gradient-to-b from-[#101319]/55 via-[#101319]/25 to-[#101319]/78" />
+          </div>
+
+          <div className="relative z-10 w-full max-w-[940px] flex flex-col items-center space-y-6">
+            <div className="text-center space-y-1">
+              <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-wider text-white uppercase drop-shadow-[0_6px_20px_rgba(0,0,0,0.9)]">
+                ВЫИГРЫШ ИЗ КЕЙСА · {wonItems.length} ПРЕДМ.
+              </h1>
+              <p className="text-xs text-slate-300">
+                {activeCase.name} · выберите предметы для продажи или заберите в инвентарь
+              </p>
+            </div>
+
+            <div className="w-full flex flex-col items-center gap-5">
+              {itemRows.map((row, rIdx) => (
+                <div
+                  key={`reveal_row_${rIdx}`}
+                  className="flex flex-wrap items-start justify-center gap-4 md:gap-5 w-full"
+                >
+                  {row.map((item) => {
+                    const rarityInfo = RARITY_META[item.rarity];
+                    const isSold = soldInstanceIds.has(item.instanceId);
+                    const isSelling = sellingId === item.instanceId;
+                    const cardDim =
+                      wonItems.length >= 5
+                        ? 'w-[148px] sm:w-[162px]'
+                        : 'w-[164px] sm:w-[184px]';
+
+                    return (
+                      <motion.div
+                        key={item.instanceId}
+                        initial={{ opacity: 0, y: 18, scale: 0.9 }}
+                        animate={{ opacity: isSold ? 0.55 : 1, y: 0, scale: 1 }}
+                        transition={{ type: 'spring', stiffness: 260, damping: 22 }}
+                        className={`flex flex-col items-center gap-2 ${cardDim}`}
+                      >
+                        <div
+                          className="bb-csgo-card w-full aspect-square rounded-[2px] p-3 flex flex-col justify-between relative overflow-hidden"
+                          style={{
+                            boxShadow: `0 22px 48px -14px rgba(0,0,0,0.92), 0 0 28px -10px ${rarityInfo.color}66`,
+                          }}
+                        >
+                          <div
+                            className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 opacity-45"
+                            style={{
+                              background: `radial-gradient(ellipse at 50% 100%, ${rarityInfo.color}88 0%, transparent 74%)`,
+                            }}
+                          />
+                          <div className="flex-1 flex items-center justify-center relative z-10">
+                            <WeaponArtwork
+                              imageUrl={item.imageUrl}
+                              weapon={item.weapon}
+                              skinName={item.skinName}
+                              category={item.category}
+                              rarity={item.rarity}
+                              accentColor={item.accentColor}
+                              secondaryColor={item.secondaryColor}
+                              className="w-[92%] h-[92%] drop-shadow-[0_14px_22px_rgba(0,0,0,0.75)]"
+                            />
+                          </div>
+                          <div className="relative z-10 text-left pt-1">
+                            <div className="text-[11px] font-bold text-white truncate leading-tight">
+                              {item.statTrak ? (
+                                <span className="text-[#f59e0b] mr-1">ST™</span>
+                              ) : null}
+                              {item.weapon}
+                            </div>
+                            <div className="text-[11px] text-slate-200/90 truncate leading-tight mt-0.5">
+                              {item.skinName}{' '}
+                              <span className="text-slate-300 font-semibold">[{item.wear}]</span>
+                            </div>
+                          </div>
+                          <div
+                            className="absolute inset-x-0 bottom-0 h-[4px]"
+                            style={{
+                              backgroundColor: rarityInfo.color,
+                              boxShadow: `0 0 16px ${rarityInfo.color}`,
+                            }}
+                          />
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={isSold || Boolean(sellingId)}
+                          onClick={() => void handleSellSingleWon(item)}
+                          className={`bb-tactile w-full py-2 px-2.5 rounded-[2px] border text-[11px] font-bold uppercase tracking-wider inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                            isSold
+                              ? 'bg-[#1c2026]/85 border-white/10 text-slate-400 cursor-default'
+                              : 'bg-gradient-to-b from-[#333842] to-[#23272f] hover:from-[#2ca36c] hover:to-[#228456] border-white/15 hover:border-[#34d399]/60 text-white shadow-[0_10px_24px_-8px_rgba(0,0,0,0.85)]'
+                          }`}
+                        >
+                          {isSold ? (
+                            <span>ПРОДАНО</span>
+                          ) : isSelling ? (
+                            <span>ПРОДАЁМ...</span>
+                          ) : (
+                            <>
+                              <span>ПРОДАТЬ ЗА {item.price.toLocaleString('ru-RU')}</span>
+                              <BearCoinIcon className="w-3.5 h-3.5 shrink-0" />
+                            </>
+                          )}
+                        </button>
+                      </motion.div>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+
+            {/* Bottom Multi-Drop Actions */}
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+              {unsoldWonItems.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleSellWon}
+                  className="bb-btn-emerald bb-cta-shine bb-tactile px-6 py-3 rounded-[3px] text-white text-xs font-bold uppercase tracking-wider inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <span>ПРОДАТЬ ВСЁ ЗА {totalUnsoldValue.toLocaleString('ru-RU')}</span>
+                  <BearCoinIcon className="w-3.5 h-3.5" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleOpenCase}
+                className="bb-tactile px-5 py-3 rounded-[3px] bg-gradient-to-b from-[#313743] to-[#232730] hover:from-[#3a4150] hover:to-[#2b303b] border border-white/15 text-white text-xs font-bold uppercase tracking-wider inline-flex items-center gap-2 cursor-pointer shadow-[0_10px_24px_-8px_rgba(0,0,0,0.75)]"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>ОТКРЫТЬ ЕЩЁ</span>
+                <span className="font-mono-num text-[#34d399] inline-flex items-center gap-1">
+                  {totalCost.toLocaleString('ru-RU')}
+                  <BearCoinIcon className="w-3 h-3" />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setWonItems([]);
+                  setSoldInstanceIds(new Set());
+                  setReels([]);
+                  setPhase('preview');
+                }}
+                className="bb-tactile px-5 py-3 rounded-[3px] bg-[#1c2028]/92 hover:bg-[#282d38] border border-white/10 text-slate-200 text-xs font-bold uppercase tracking-wider cursor-pointer"
+              >
+                ВЕРНУТЬСЯ
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // Phase 4B: Single-Drop Full-Viewport 4K Win Reveal
     if (phase === 'reveal' && showcaseItem) {
       const rarityInfo = RARITY_META[showcaseItem.rarity];
       const wearMultipliers: Array<{ wear: string; mult: number }> = [
@@ -402,78 +713,37 @@ export function CasesView({
             </div>
           </motion.div>
 
-          {/* Bottom Variant / Multi-Drop Selector Row + Flavor Text + CTAs */}
+          {/* Bottom Variant Selector Row + Flavor Text + CTAs */}
           <motion.div
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.3, delay: 0.08 }}
             className="relative z-10 w-full max-w-[780px] flex flex-col items-center space-y-4"
           >
-            {wonItems.length > 1 ? (
-              <div className="flex flex-wrap items-center justify-center gap-2.5">
-                {wonItems.map((item, idx) => {
-                  const selected = idx === activeRevealIdx;
-                  const itemColor = RARITY_META[item.rarity].color;
-                  return (
-                    <button
-                      key={item.instanceId}
-                      type="button"
-                      onClick={() => setActiveRevealIdx(idx)}
-                      className={`bb-tile-3d px-3 py-2 rounded-[3px] flex items-center gap-2.5 cursor-pointer ${
-                        selected ? 'ring-1 ring-white/80 bg-white/10' : 'opacity-75 hover:opacity-100'
-                      }`}
-                      style={{ borderBottom: `2.5px solid ${itemColor}` }}
-                    >
-                      <div className="w-12 h-8 shrink-0 relative z-10">
-                        <WeaponArtwork
-                          imageUrl={item.imageUrl}
-                          weapon={item.weapon}
-                          skinName={item.skinName}
-                          category={item.category}
-                          rarity={item.rarity}
-                          accentColor={item.accentColor}
-                          secondaryColor={item.secondaryColor}
-                        />
-                      </div>
-                      <div className="text-left text-[11px] relative z-10">
-                        <div className="font-bold text-white truncate max-w-[130px]">
-                          {item.skinName} [{item.wear}]
-                        </div>
-                        <div className="font-mono-num text-[#34d399] font-bold inline-flex items-center gap-1">
-                          <span>{item.price.toLocaleString('ru-RU')}</span>
-                          <BearCoinIcon className="w-3 h-3" />
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                {wearMultipliers.map((w) => {
-                  const isCurrent = showcaseItem.wear === w.wear;
-                  const approx = Math.round(
-                    baseRefPrice * w.mult * (showcaseItem.statTrak ? 1.35 : 1)
-                  );
-                  return (
-                    <div
-                      key={w.wear}
-                      className={`px-3 py-1.5 rounded-[3px] border text-[11px] font-mono-num flex items-center gap-1.5 transition-all ${
-                        isCurrent
-                          ? 'bg-gradient-to-b from-[#2b3834] to-[#1e2724] border-[#30b071] text-white shadow-[0_0_18px_rgba(48,176,113,0.35)]'
-                          : 'bg-[#1a1d23]/80 border-white/[0.08] text-slate-400'
-                      }`}
-                    >
-                      <span className="font-bold">{w.wear}</span>
-                      <span className={isCurrent ? 'text-[#34d399] font-bold' : 'text-slate-300'}>
-                        {(isCurrent ? showcaseItem.price : approx).toLocaleString('ru-RU')}
-                      </span>
-                      <BearCoinIcon className="w-3 h-3" />
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {wearMultipliers.map((w) => {
+                const isCurrent = showcaseItem.wear === w.wear;
+                const approx = Math.round(
+                  baseRefPrice * w.mult * (showcaseItem.statTrak ? 1.35 : 1)
+                );
+                return (
+                  <div
+                    key={w.wear}
+                    className={`px-3 py-1.5 rounded-[3px] border text-[11px] font-mono-num flex items-center gap-1.5 transition-all ${
+                      isCurrent
+                        ? 'bg-gradient-to-b from-[#2b3834] to-[#1e2724] border-[#30b071] text-white shadow-[0_0_18px_rgba(48,176,113,0.35)]'
+                        : 'bg-[#1a1d23]/80 border-white/[0.08] text-slate-400'
+                    }`}
+                  >
+                    <span className="font-bold">{w.wear}</span>
+                    <span className={isCurrent ? 'text-[#34d399] font-bold' : 'text-slate-300'}>
+                      {(isCurrent ? showcaseItem.price : approx).toLocaleString('ru-RU')}
+                    </span>
+                    <BearCoinIcon className="w-3 h-3" />
+                  </div>
+                );
+              })}
+            </div>
 
             <p className="text-xs text-slate-300/90 text-center max-w-[560px] leading-relaxed">
               {getSkinFlavorText(showcaseItem.weapon, showcaseItem.rarity)}
@@ -485,7 +755,7 @@ export function CasesView({
                 onClick={handleSellWon}
                 className="bb-btn-emerald bb-cta-shine bb-tactile px-6 py-3 rounded-[3px] text-white text-xs font-bold uppercase tracking-wider inline-flex items-center gap-2 cursor-pointer"
               >
-                <span>ПРОДАТЬ ЗА {totalWonValue.toLocaleString('ru-RU')}</span>
+                <span>ПРОДАТЬ ЗА {totalUnsoldValue.toLocaleString('ru-RU')}</span>
                 <BearCoinIcon className="w-3.5 h-3.5" />
               </button>
 
@@ -506,7 +776,8 @@ export function CasesView({
                 type="button"
                 onClick={() => {
                   setWonItems([]);
-                  setRouletteStrip([]);
+                  setSoldInstanceIds(new Set());
+                  setReels([]);
                   setPhase('preview');
                 }}
                 className="bb-tactile px-5 py-3 rounded-[3px] bg-[#1c2028]/92 hover:bg-[#282d38] border border-white/10 text-slate-200 text-xs font-bold uppercase tracking-wider cursor-pointer"
@@ -520,6 +791,18 @@ export function CasesView({
     }
 
     const isAnimating = phase === 'shaking' || phase === 'spinning';
+    const isMultiRow = phase === 'spinning' && reels.length >= 3;
+    const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 640;
+    const reelGeo = getReelGeometry(Math.max(1, reels.length), isMobileViewport);
+    const rowSplits = getCaseReelRowSplit(Math.max(1, reels.length));
+    const reelRows: CaseReelData[][] = [];
+    {
+      let rCursor = 0;
+      for (const cnt of rowSplits) {
+        reelRows.push(reels.slice(rCursor, rCursor + cnt));
+        rCursor += cnt;
+      }
+    }
 
     return (
       <div className="p-4 md:p-6 pb-20 md:pb-8 max-w-[1080px] mx-auto space-y-5 relative z-10">
@@ -552,8 +835,12 @@ export function CasesView({
           </div>
         </div>
 
-        {/* Stage Area: Continuous 3D Stone Arena + Crate; Phase 3 -> Cinema Roulette + Dynamic Rarity Spotlight */}
-        <div className="relative rounded-[4px] border border-white/[0.09] bg-gradient-to-b from-[#1f242d]/80 via-[#171b22]/88 to-[#12151b]/96 shadow-[0_30px_70px_-24px_rgba(0,0,0,0.95),inset_0_1px_0_rgba(255,255,255,0.09)] overflow-hidden min-h-[340px]">
+        {/* Stage Area: Continuous 3D Stone Arena + Crate; Spinning -> Blurred 3D Backdrop + Multi-Reel Circular Scope Lenses */}
+        <div
+          className={`relative rounded-[4px] border border-white/[0.09] bg-gradient-to-b from-[#1f242d]/80 via-[#171b22]/88 to-[#12151b]/96 shadow-[0_30px_70px_-24px_rgba(0,0,0,0.95),inset_0_1px_0_rgba(255,255,255,0.09)] overflow-hidden transition-all duration-500 ${
+            isMultiRow ? 'min-h-[450px] md:min-h-[490px]' : 'min-h-[340px]'
+          }`}
+        >
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-0 opacity-50 transition-opacity duration-500"
@@ -564,10 +851,12 @@ export function CasesView({
             }}
           />
 
-          {/* Keep 3D Stone Arena & Metallic Crate live underneath during spinning (CASER reference) */}
+          {/* Keep 3D Stone Arena & Metallic Crate live underneath during spinning (blurred in CS2 style) */}
           <div
             className={`transition-all duration-700 ${
-              phase === 'spinning' ? 'opacity-45 scale-[1.06] pointer-events-none' : 'opacity-100 scale-100'
+              phase === 'spinning'
+                ? 'opacity-55 scale-[1.06] blur-[5px] pointer-events-none'
+                : 'opacity-100 scale-100'
             }`}
           >
             <ThreeCaseStage
@@ -592,7 +881,7 @@ export function CasesView({
           {phase === 'spinning' && (
             <div
               data-testid="cinema-roulette-stage"
-              className="absolute inset-0 py-5 md:py-7 flex flex-col items-center justify-center overflow-hidden z-20 bg-[#101319]/55"
+              className="absolute inset-0 px-3 sm:px-5 py-4 flex flex-col items-center justify-center overflow-hidden z-20 bg-[#0d1016]/45"
             >
               {/* Dynamic Arena Spot-Light Layer pulsing with winning skin rarity color on deceleration */}
               {(() => {
@@ -607,45 +896,42 @@ export function CasesView({
                     aria-hidden="true"
                     className="pointer-events-none absolute inset-0 overflow-hidden z-10"
                   >
-                    {/* Left & Right Angled Studio Floodlight Cones converging on winning slot */}
                     <div
-                      className="absolute -top-12 left-1/2 w-[280px] h-[420px] -translate-x-1/2 origin-top transition-all duration-700"
+                      className="absolute -top-12 left-1/2 w-[320px] h-[460px] -translate-x-1/2 origin-top transition-all duration-700"
                       style={{
                         background: `conic-gradient(from 162deg at 50% 0%, transparent 0deg, ${beamColor}${
-                          isLocked ? '55' : isLocking ? '38' : '1a'
+                          isLocked ? '52' : isLocking ? '34' : '16'
                         } 18deg, transparent 36deg)`,
                         transform: `translateX(-50%) rotate(${isLocked ? '0deg' : isLocking ? '-3deg' : '-8deg'})`,
                       }}
                     />
                     <div
-                      className="absolute -top-12 left-1/2 w-[280px] h-[420px] -translate-x-1/2 origin-top transition-all duration-700"
+                      className="absolute -top-12 left-1/2 w-[320px] h-[460px] -translate-x-1/2 origin-top transition-all duration-700"
                       style={{
                         background: `conic-gradient(from 162deg at 50% 0%, transparent 0deg, ${beamColor}${
-                          isLocked ? '55' : isLocking ? '38' : '1a'
+                          isLocked ? '52' : isLocking ? '34' : '16'
                         } 18deg, transparent 36deg)`,
                         transform: `translateX(-50%) rotate(${isLocked ? '0deg' : isLocking ? '3deg' : '8deg'})`,
                       }}
                     />
 
-                    {/* Central Pulsing Rarity Core Halo around Target Needle */}
                     <div
                       className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full transition-all duration-500 ${
                         isLocking || isLocked ? 'bb-spotlight-pulse' : ''
                       }`}
                       style={{
-                        width: isLocked ? '360px' : isLocking ? '300px' : '220px',
-                        height: isLocked ? '250px' : isLocking ? '210px' : '160px',
+                        width: isLocked ? '420px' : isLocking ? '340px' : '250px',
+                        height: isLocked ? '280px' : isLocking ? '230px' : '180px',
                         background: `radial-gradient(ellipse at 50% 50%, ${beamColor}${
-                          isLocked ? '66' : isLocking ? '44' : '1e'
-                        } 0%, ${beamColor}14 52%, transparent 74%)`,
+                          isLocked ? '55' : isLocking ? '38' : '18'
+                        } 0%, ${beamColor}12 54%, transparent 74%)`,
                       }}
                     />
 
-                    {/* Overhead Spotlight Lens Flare Bar */}
                     <div
                       className="absolute top-0 left-1/2 -translate-x-1/2 h-[3px] transition-all duration-500"
                       style={{
-                        width: isLocked ? '260px' : isLocking ? '180px' : '110px',
+                        width: isLocked ? '280px' : isLocking ? '190px' : '120px',
                         background: `linear-gradient(90deg, transparent, ${beamColor}, #ffffff, ${beamColor}, transparent)`,
                         boxShadow: `0 0 ${isLocked ? '28px' : '14px'} ${beamColor}`,
                       }}
@@ -654,137 +940,115 @@ export function CasesView({
                 );
               })()}
 
-              {/* Concentric Circular Radar Target Rings */}
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 flex items-center justify-center z-10"
-              >
-                <div className="bb-radar-ring w-[210px] h-[210px] absolute" />
-                <div className="bb-radar-ring w-[350px] h-[350px] absolute opacity-85" />
-                <div className="bb-radar-ring w-[500px] h-[500px] absolute opacity-55" />
-                <div className="w-[1px] h-[340px] bg-gradient-to-b from-transparent via-white/15 to-transparent absolute" />
-              </div>
+              {/* Multi-Reel Scope Lens Matrix (x1, x2, x3 [2+1], x4 [2+2], x5 [3+2]) */}
+              <div className="relative z-20 w-full flex flex-col items-center justify-center gap-4 md:gap-6">
+                {reelRows.map((rowReels, rowIdx) => (
+                  <div
+                    key={`reel_row_${rowIdx}`}
+                    className="flex items-center justify-center gap-3 md:gap-5 w-full"
+                  >
+                    {rowReels.map((reel) => {
+                      const reelRarityColor = RARITY_META[reel.wonItem.rarity].color;
+                      const isLocked = spotlightStage === 'locked';
+                      const laneMaxW =
+                        reels.length === 1
+                          ? 'max-w-[780px]'
+                          : reels.length <= 4
+                          ? 'max-w-[440px]'
+                          : 'max-w-[320px]';
 
-              {/* Main Floating Feathered Horizontal Roulette Strip */}
-              <div
-                ref={reelContainerRef}
-                className="relative w-full overflow-hidden bb-roulette-mask py-4 z-20"
-              >
-                {/* Center Vertical Selector Pointer */}
-                <div className="pointer-events-none absolute top-1 bottom-1 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center justify-between">
-                  <div
-                    className="w-0 h-0 border-l-[7px] border-r-[7px] border-t-[9px] border-l-transparent border-r-transparent transition-colors duration-500"
-                    style={{
-                      borderTopColor:
-                        spotlightStage === 'locked' && spinRarityColor ? spinRarityColor : '#f59e0b',
-                    }}
-                  />
-                  <div
-                    className="w-[2px] flex-1 transition-all duration-500"
-                    style={{
-                      background:
-                        spotlightStage === 'locked' && spinRarityColor
-                          ? `linear-gradient(180deg, ${spinRarityColor}, #ffffff, ${spinRarityColor})`
-                          : 'linear-gradient(180deg, #f59e0b, rgba(245,158,11,0.8), #f59e0b)',
-                      boxShadow: `0 0 14px ${
-                        spotlightStage === 'locked' && spinRarityColor ? spinRarityColor : '#f59e0b'
-                      }`,
-                    }}
-                  />
-                  <div
-                    className="w-0 h-0 border-l-[7px] border-r-[7px] border-b-[9px] border-l-transparent border-r-transparent transition-colors duration-500"
-                    style={{
-                      borderBottomColor:
-                        spotlightStage === 'locked' && spinRarityColor ? spinRarityColor : '#f59e0b',
-                    }}
-                  />
-                </div>
-
-                <div
-                  className="flex items-center gap-3 transition-transform ease-[cubic-bezier(0.08,0.88,0.18,1)]"
-                  style={{
-                    transform: `translateX(-${stripOffsetPx}px)`,
-                    transitionDuration: '3150ms',
-                  }}
-                >
-                  {rouletteStrip.map((skin, idx) => {
-                    const rarityInfo = RARITY_META[skin.rarity];
-                    return (
-                      <div
-                        key={`${skin.id}_${idx}`}
-                        className="bb-cinema-card w-[136px] h-[136px] sm:w-[164px] sm:h-[164px] shrink-0 rounded-[2px] p-3 flex flex-col justify-between relative overflow-hidden"
-                      >
+                      return (
                         <div
-                          className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 opacity-35"
-                          style={{
-                            background: `radial-gradient(ellipse at 50% 100%, ${rarityInfo.color}66 0%, transparent 72%)`,
-                          }}
-                        />
-                        <div className="flex-1 flex items-center justify-center relative z-10">
-                          <WeaponArtwork
-                            imageUrl={skin.imageUrl}
-                            weapon={skin.weapon}
-                            skinName={skin.skinName}
-                            category={skin.category}
-                            rarity={skin.rarity}
-                            accentColor={skin.accentColor}
-                            secondaryColor={skin.secondaryColor}
-                            className="w-full h-full max-h-[96px]"
-                          />
-                        </div>
-                        <div className="relative z-10 text-left pt-1">
-                          <div className="text-[10px] text-slate-300 truncate">{skin.weapon}</div>
-                          <div className="text-xs font-bold text-white truncate">
-                            {skin.skinName}
+                          key={`reel_lane_${reel.index}`}
+                          data-testid={`case-reel-${reel.index}`}
+                          className={`relative flex-1 min-w-0 ${laneMaxW} flex items-center justify-center`}
+                          style={{ height: `${reelGeo.lensSize + 8}px` }}
+                        >
+                          {/* Feathered Horizontal Tape Strip */}
+                          <div
+                            ref={(el) => {
+                              reelViewportRefs.current[reel.index] = el;
+                            }}
+                            className="relative w-full overflow-hidden bb-roulette-mask-lens flex items-center"
+                            style={{ height: `${reelGeo.cardH + 16}px` }}
+                          >
+                            <div
+                              ref={(el) => {
+                                reelTrackRefs.current[reel.index] = el;
+                              }}
+                              className="flex items-center will-change-transform"
+                              style={{ gap: `${reelGeo.gap}px` }}
+                            >
+                              {reel.strip.map((skin, sIdx) => {
+                                const rarityInfo = RARITY_META[skin.rarity];
+                                return (
+                                  <div
+                                    key={`${reel.index}_${skin.id}_${sIdx}`}
+                                    className="bb-csgo-card shrink-0 rounded-[2px] p-2 flex flex-col items-center justify-center relative overflow-hidden"
+                                    style={{
+                                      width: `${reelGeo.cardW}px`,
+                                      height: `${reelGeo.cardH}px`,
+                                    }}
+                                  >
+                                    <div
+                                      className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 opacity-40"
+                                      style={{
+                                        background: `radial-gradient(ellipse at 50% 100%, ${rarityInfo.color}88 0%, transparent 74%)`,
+                                      }}
+                                    />
+                                    <div className="w-[88%] h-[82%] flex items-center justify-center relative z-10">
+                                      <WeaponArtwork
+                                        imageUrl={skin.imageUrl}
+                                        weapon={skin.weapon}
+                                        skinName={skin.skinName}
+                                        category={skin.category}
+                                        rarity={skin.rarity}
+                                        accentColor={skin.accentColor}
+                                        secondaryColor={skin.secondaryColor}
+                                        className="w-full h-full drop-shadow-[0_6px_10px_rgba(0,0,0,0.55)]"
+                                      />
+                                    </div>
+                                    <div
+                                      className="absolute inset-x-0 bottom-0 h-[3.5px]"
+                                      style={{
+                                        backgroundColor: rarityInfo.color,
+                                        boxShadow: `0 0 12px ${rarityInfo.color}`,
+                                      }}
+                                    />
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          {/* Circular CS2 Scope / Magnifier Ring + Crisp Yellow Vertical Selector Needle */}
+                          <div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 bb-scope-lens flex items-center justify-center transition-all duration-500 z-30"
+                            style={{
+                              width: `${reelGeo.lensSize}px`,
+                              height: `${reelGeo.lensSize}px`,
+                              borderColor: isLocked ? `${reelRarityColor}cc` : 'rgba(255,255,255,0.16)',
+                              boxShadow: isLocked
+                                ? `0 0 36px -4px ${reelRarityColor}88, inset 0 0 32px rgba(0,0,0,0.6), 0 18px 44px -10px rgba(0,0,0,0.88)`
+                                : undefined,
+                            }}
+                          >
+                            {/* Crisp Yellow Vertical Selector Line inside Circular Lens */}
+                            <div
+                              className="w-[2px] h-[74%] rounded-full"
+                              style={{
+                                background:
+                                  'linear-gradient(180deg, rgba(253,224,71,0.15) 0%, #fde047 18%, #facc15 50%, #fde047 82%, rgba(253,224,71,0.15) 100%)',
+                                boxShadow: '0 0 10px rgba(250, 204, 21, 0.9)',
+                              }}
+                            />
                           </div>
                         </div>
-                        <div
-                          className="absolute inset-x-0 bottom-0 h-[2px]"
-                          style={{
-                            backgroundColor: rarityInfo.color,
-                            boxShadow: `0 0 12px ${rarityInfo.color}`,
-                          }}
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Synced 5-Card Mini Zoom Strip Directly Underneath */}
-              <div
-                ref={miniContainerRef}
-                className="relative w-full max-w-[472px] overflow-hidden bb-mini-strip-mask mt-3 z-20"
-              >
-                <div
-                  className="flex items-center gap-2 transition-transform ease-[cubic-bezier(0.08,0.88,0.18,1)]"
-                  style={{
-                    transform: `translateX(-${miniOffsetPx}px)`,
-                    transitionDuration: '3150ms',
-                  }}
-                >
-                  {rouletteStrip.map((skin, idx) => {
-                    const rarityInfo = RARITY_META[skin.rarity];
-                    return (
-                      <div
-                        key={`mini_${skin.id}_${idx}`}
-                        className="w-[88px] h-[64px] shrink-0 rounded-[2px] bg-[#1c2028]/90 border border-white/[0.08] p-1.5 flex items-center justify-center relative overflow-hidden"
-                        style={{ borderBottom: `2px solid ${rarityInfo.color}` }}
-                      >
-                        <WeaponArtwork
-                          imageUrl={skin.imageUrl}
-                          weapon={skin.weapon}
-                          skinName={skin.skinName}
-                          category={skin.category}
-                          rarity={skin.rarity}
-                          accentColor={skin.accentColor}
-                          secondaryColor={skin.secondaryColor}
-                          className="w-full h-full"
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
+                      );
+                    })}
+                  </div>
+                ))}
               </div>
             </div>
           )}

@@ -3,8 +3,10 @@ import type { SoundEventType } from '../config/soundConfig';
 import {
   initCustomSoundManifest,
   playBadDropOrFailSound,
+  playCaseLockSound,
   playCaseOpenStartSound,
   playCoinSound,
+  playCommonCaseDropSound,
   playDuelVictorySound,
   playGoodWinSound,
   playLegendaryWinSound,
@@ -44,6 +46,9 @@ function dispatchSoundEvent(event: SoundEventType, options?: SoundTriggerOptions
     case 'case_tick':
       playTickSound(options?.pitch ?? 680);
       break;
+    case 'case_lock':
+      playCaseLockSound();
+      break;
     case 'case_win':
       playWinFanfare(Boolean(options?.isRare));
       break;
@@ -54,6 +59,8 @@ function dispatchSoundEvent(event: SoundEventType, options?: SoundTriggerOptions
       playLegendaryWinSound();
       break;
     case 'case_win_bad':
+      playCommonCaseDropSound();
+      break;
     case 'upgrade_fail':
       playBadDropOrFailSound();
       break;
