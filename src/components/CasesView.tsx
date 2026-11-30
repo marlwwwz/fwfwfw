@@ -1188,6 +1188,13 @@ export function CasesView({
                         background: `radial-gradient(ellipse at 50% 100%, ${rarityInfo.color}77 0%, transparent 72%)`,
                       }}
                     />
+                    <div className="flex items-center justify-between gap-1 text-[10px] font-mono-num mb-1 relative z-10">
+                      <span className="text-[#34d399] font-bold inline-flex items-center gap-0.5">
+                        {skin.basePrice.toLocaleString('ru-RU')}
+                        <BearCoinIcon className="w-2.5 h-2.5" />
+                      </span>
+                      <span className="text-slate-300 font-semibold">{chance}%</span>
+                    </div>
                     <div className="h-20 flex items-center justify-center relative z-10">
                       <WeaponArtwork
                         imageUrl={skin.imageUrl}

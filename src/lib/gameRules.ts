@@ -286,7 +286,7 @@ export function createInventoryItem(
   const statTrak = options?.statTrak ?? Math.random() < 0.12;
   const wearMult = WEAR_MULTIPLIERS[wearInfo.wear];
   const stMult = statTrak ? 1.35 : 1.0;
-  const price = Math.max(10, Math.round(skin.basePrice * wearMult * stMult * 100) / 100);
+  const price = Math.max(1, Math.round(skin.basePrice * wearMult * stMult * 100) / 100);
 
   return {
     instanceId: `item_${options?.nowMs ?? Date.now()}_${options?.idSuffix ?? Math.random().toString(36).slice(2, 8)}`,
@@ -306,6 +306,28 @@ export function createInventoryItem(
     obtainedAt: options?.nowMs ?? Date.now(),
     source,
   };
+}
+
+// Expected wear multiplier: 0.14*1.45 + 0.22*1.18 + 0.36*1.0 + 0.18*0.86 + 0.10*0.74 = 1.0514
+const EXPECTED_WEAR_MULT = 1.0514;
+
+export function computeCaseExpectedValue(
+  caseDef: CaseDefinition,
+  skinsById: Map<string, SkinDefinition>
+): number {
+  const totalWeight = caseDef.drops.reduce((acc, d) => acc + d.weight, 0);
+  if (totalWeight <= 0) return 0;
+
+  let expected = 0;
+  for (const drop of caseDef.drops) {
+    const skin = skinsById.get(drop.skinId);
+    if (!skin) continue;
+    const stChance = drop.stChance ?? 0.12;
+    const expectedStMult = 1 + stChance * 0.35;
+    const avgItemPrice = Math.max(1, skin.basePrice * EXPECTED_WEAR_MULT * expectedStMult);
+    expected += (drop.weight / totalWeight) * avgItemPrice;
+  }
+  return Math.round(expected * 100) / 100;
 }
 
 export function rollCaseItem(

@@ -5,6 +5,7 @@ import {
   calculateLevelInfo,
   calculateUpgradeChance,
   computeArrowPointerTargetRotation,
+  computeCaseExpectedValue,
   computeCaseReelProgress,
   computeDepositTotals,
   computeFortuneWheelTargetRotation,
@@ -20,6 +21,8 @@ import {
   shouldTriggerConfettiForCaseDrop,
   syncAchievements,
 } from './gameRules';
+import { BASE_SKINS, CASES_CATALOG } from '../data/skinsData';
+import { buildAppPath, parseAppRoute } from './routes';
 import type { AchievementItem, PaymentRecord, SkinDefinition } from '../types';
 
 const SAMPLE_SKINS: SkinDefinition[] = [
@@ -271,4 +274,59 @@ test('computeCaseReelProgress decelerates smoothly from 0 to 1 and getCaseReelRo
   assert.deepEqual(getCaseReelRowSplit(3), [2, 1]);
   assert.deepEqual(getCaseReelRowSplit(4), [2, 2]);
   assert.deepEqual(getCaseReelRowSplit(5), [3, 2]);
+});
+
+test('all 54 cases have rich drop pools (>=15 items), valid skin references, and realistic non-inflated RTP', () => {
+  const skinsById = new Map(BASE_SKINS.map((s) => [s.id, s]));
+  assert.ok(CASES_CATALOG.length >= 50, `Expected >=50 cases, got ${CASES_CATALOG.length}`);
+
+  for (const c of CASES_CATALOG) {
+    assert.ok(c.drops.length >= 15, `Case ${c.id} should have >=15 items, got ${c.drops.length}`);
+    for (const d of c.drops) {
+      assert.ok(skinsById.has(d.skinId), `Case ${c.id} references unknown skin ${d.skinId}`);
+      assert.ok(d.weight > 0, `Case ${c.id} drop ${d.skinId} must have positive weight`);
+    }
+    const ev = computeCaseExpectedValue(c, skinsById);
+    const rtp = ev / c.price;
+    assert.ok(
+      rtp >= 0.5 && rtp <= 0.94,
+      `Case ${c.id} (${c.price} coins) has out-of-bounds RTP ${rtp.toFixed(3)} (EV=${ev.toFixed(2)})`
+    );
+
+    // Ensure rarest drop has genuinely low chase probability (<= 2.5%)
+    const totalWeight = c.drops.reduce((s, d) => s + d.weight, 0);
+    const rarestChance = (c.drops[0].weight / totalWeight) * 100;
+    assert.ok(
+      rarestChance <= 2.5,
+      `Case ${c.id} top drop probability ${rarestChance.toFixed(2)}% should be <= 2.5%`
+    );
+  }
+});
+
+test('parseAppRoute and buildAppPath map every dedicated section URL cleanly', () => {
+  assert.deepEqual(parseAppRoute('/'), { view: 'home', selectedCaseId: null, profileTab: 'inventory' });
+  assert.deepEqual(parseAppRoute('/cases'), { view: 'cases', selectedCaseId: null, profileTab: 'inventory' });
+  assert.deepEqual(parseAppRoute('/cases/dead_hand_recruit'), {
+    view: 'cases',
+    selectedCaseId: 'dead_hand_recruit',
+    profileTab: 'inventory',
+  });
+  assert.deepEqual(parseAppRoute('/upgrader'), { view: 'upgrader', selectedCaseId: null, profileTab: 'inventory' });
+  assert.deepEqual(parseAppRoute('/contracts'), { view: 'contracts', selectedCaseId: null, profileTab: 'inventory' });
+  assert.deepEqual(parseAppRoute('/inventory'), { view: 'profile', selectedCaseId: null, profileTab: 'inventory' });
+  assert.deepEqual(parseAppRoute('/profile'), { view: 'profile', selectedCaseId: null, profileTab: 'profile' });
+  assert.deepEqual(parseAppRoute('/settings'), { view: 'profile', selectedCaseId: null, profileTab: 'settings' });
+  assert.deepEqual(parseAppRoute('/verification'), { view: 'profile', selectedCaseId: null, profileTab: 'verification' });
+  assert.deepEqual(parseAppRoute('/history'), { view: 'profile', selectedCaseId: null, profileTab: 'history' });
+
+  assert.equal(buildAppPath({ view: 'home' }), '/');
+  assert.equal(buildAppPath({ view: 'cases' }), '/cases');
+  assert.equal(buildAppPath({ view: 'cases', selectedCaseId: 'dead_hand_recruit' }), '/cases/dead_hand_recruit');
+  assert.equal(buildAppPath({ view: 'upgrader' }), '/upgrader');
+  assert.equal(buildAppPath({ view: 'contracts' }), '/contracts');
+  assert.equal(buildAppPath({ view: 'profile', profileTab: 'inventory' }), '/inventory');
+  assert.equal(buildAppPath({ view: 'profile', profileTab: 'profile' }), '/profile');
+  assert.equal(buildAppPath({ view: 'profile', profileTab: 'settings' }), '/settings');
+  assert.equal(buildAppPath({ view: 'profile', profileTab: 'verification' }), '/verification');
+  assert.equal(buildAppPath({ view: 'profile', profileTab: 'history' }), '/history');
 });

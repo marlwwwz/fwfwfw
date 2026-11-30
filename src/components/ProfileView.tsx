@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Award,
   Check,
@@ -19,12 +19,15 @@ import {
 import { motion } from 'motion/react';
 import type { UserProfile, UserSettings } from '../types';
 import { calculateLevelInfo, RARITY_META } from '../lib/gameRules';
+import type { ProfileTab } from '../lib/routes';
 import { WeaponArtwork } from './WeaponArtwork';
 import { useSoundEffects } from '../hooks/useSoundEffects';
 import { BearCoinIcon, WeaponSilhouette } from './BrandAssets';
 
 interface ProfileViewProps {
   user: UserProfile | null;
+  activeTab?: ProfileTab;
+  onTabChange?: (tab: ProfileTab) => void;
   onRequireAuth: () => void;
   onLogout: () => void;
   onSellItemsApi: (instanceIds: string[]) => Promise<void>;
@@ -33,14 +36,22 @@ interface ProfileViewProps {
 
 export function ProfileView({
   user,
+  activeTab,
+  onTabChange,
   onRequireAuth,
   onLogout,
   onSellItemsApi,
   onUpdateSettingsApi,
 }: ProfileViewProps) {
-  const [tab, setTab] = useState<'inventory' | 'profile' | 'history' | 'settings' | 'verification'>(
-    'inventory'
-  );
+  const [localTab, setLocalTab] = useState<ProfileTab>('inventory');
+  const tab = activeTab ?? localTab;
+  const setTab = (nextTab: ProfileTab) => {
+    if (onTabChange) {
+      onTabChange(nextTab);
+    } else {
+      setLocalTab(nextTab);
+    }
+  };
   const [settingsSubTab, setSettingsSubTab] = useState<'main' | 'faceit' | 'premier'>('main');
   const [onlyExpensive, setOnlyExpensive] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -52,6 +63,20 @@ export function ProfileView({
   const [faceitNick, setFaceitNick] = useState(user?.settings.faceitNickname ?? '');
   const [premierAuth, setPremierAuth] = useState(user?.settings.premierAuthCode ?? '');
   const [premierMatch, setPremierMatch] = useState(user?.settings.premierMatchCode ?? '');
+
+  useEffect(() => {
+    if (!user) return;
+    setTradeUrl(user.settings.tradeUrl ?? '');
+    setFaceitNick(user.settings.faceitNickname ?? '');
+    setPremierAuth(user.settings.premierAuthCode ?? '');
+    setPremierMatch(user.settings.premierMatchCode ?? '');
+  }, [
+    user?.id,
+    user?.settings.tradeUrl,
+    user?.settings.faceitNickname,
+    user?.settings.premierAuthCode,
+    user?.settings.premierMatchCode,
+  ]);
 
   const levelInfo = useMemo(() => calculateLevelInfo(user?.xp ?? 0), [user?.xp]);
   const { setSoundEnabledState, triggerSound } = useSoundEffects();

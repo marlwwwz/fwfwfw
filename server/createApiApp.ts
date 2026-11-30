@@ -339,24 +339,6 @@ export async function createApiRuntime(): Promise<ApiRuntime> {
     avatar: string,
     authMode: 'steam' | 'demo'
   ): UserProfile {
-    const { skins } = getCachedSkins();
-    const byId = new Map(skins.map((s) => [s.id, s]));
-    const starter1 = createInventoryItem(byId.get('ak_slate') ?? skins[0], 'bonus', {
-      wear: 'FT',
-      floatValue: 0.214,
-      statTrak: false,
-    });
-    const starter2 = createInventoryItem(byId.get('awp_atheris') ?? skins[0], 'bonus', {
-      wear: 'MW',
-      floatValue: 0.112,
-      statTrak: false,
-    });
-    const starter3 = createInventoryItem(byId.get('glock_nuclear') ?? skins[0], 'bonus', {
-      wear: 'FT',
-      floatValue: 0.194,
-      statTrak: false,
-    });
-
     const now = Date.now();
     return {
       id: `usr_${steamId}`,
@@ -383,14 +365,14 @@ export async function createApiRuntime(): Promise<ApiRuntime> {
       monthlyProgress: 1250,
       monthlyClaimed: false,
       weeklyXp: 450,
-      inventory: [starter1, starter2, starter3],
+      inventory: [],
       history: [],
       payments: [],
       notifications: [
         {
           id: `notif_${now}`,
           title: 'Добро пожаловать в BrownBear',
-          message: 'Начислен стартовый бонус 1 500 Bear Coins и 3 скина в инвентарь.',
+          message: 'Начислен стартовый баланс 1 500 Bear Coins.',
           timestamp: now,
         },
       ],
@@ -1233,32 +1215,11 @@ export async function createApiRuntime(): Promise<ApiRuntime> {
         'demo'
       );
       user.balance = 15000;
-      const { skins } = getCachedSkins();
-      const deagle = skins.find((s) => s.id === 'deagle_kumicho') ?? skins[3] ?? skins[0];
-      if (deagle) {
-        user.inventory.push(
-          createInventoryItem(deagle, 'bonus', {
-            wear: 'MW',
-            floatValue: 0.092,
-            statTrak: true,
-          })
-        );
-      }
       usersById.set(testUserId, user);
     } else {
       user.authMode = 'demo';
       if (user.balance < 5000) {
         user.balance = 15000;
-      }
-      if (user.inventory.length < 3) {
-        const { skins } = getCachedSkins();
-        const extras = ['ak_slate', 'awp_atheris', 'glock_nuclear']
-          .map((id) => skins.find((s) => s.id === id))
-          .filter((s): s is NonNullable<typeof s> => Boolean(s));
-        for (const s of extras) {
-          if (user.inventory.length >= 4) break;
-          user.inventory.push(createInventoryItem(s, 'bonus'));
-        }
       }
     }
 

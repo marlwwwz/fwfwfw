@@ -4,15 +4,19 @@ import {
   FileText,
   Play,
   Settings,
+  User,
   Volume2,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { AppView } from '../types';
+import type { ProfileTab } from '../lib/routes';
 import { BrownBearLogo } from './BrandAssets';
 
 interface LeftSidebarProps {
   activeView: AppView;
+  profileTab?: ProfileTab;
   onNavigate: (view: AppView) => void;
+  onNavigateProfileTab?: (tab: ProfileTab) => void;
   onOpenSettings: () => void;
 }
 
@@ -29,7 +33,16 @@ const NAV_ITEMS: Array<{
   { id: 'contracts', label: 'Контракты', icon: FileText },
 ];
 
-export function LeftSidebar({ activeView, onNavigate, onOpenSettings }: LeftSidebarProps) {
+export function LeftSidebar({
+  activeView,
+  profileTab = 'inventory',
+  onNavigate,
+  onNavigateProfileTab,
+  onOpenSettings,
+}: LeftSidebarProps) {
+  const isProfileInventoryActive = activeView === 'profile' && profileTab !== 'settings';
+  const isSettingsPageActive = activeView === 'profile' && profileTab === 'settings';
+
   return (
     <>
       {/* Desktop Left Navigation Rail (4K Obsidian Glass Rail) */}
@@ -108,16 +121,42 @@ export function LeftSidebar({ activeView, onNavigate, onOpenSettings }: LeftSide
         <div className="py-3 border-t border-white/[0.07] w-full px-2 flex flex-col items-center gap-2">
           <button
             type="button"
-            onClick={() => onNavigate('profile')}
-            aria-label="Профиль и инвентарь"
-            title="Профиль и инвентарь"
+            onClick={() =>
+              onNavigateProfileTab ? onNavigateProfileTab('inventory') : onNavigate('profile')
+            }
+            aria-label="Инвентарь и профиль"
+            aria-current={isProfileInventoryActive ? 'page' : undefined}
+            title="Инвентарь и профиль"
             className={`group bb-tactile relative w-full h-11 rounded-[4px] flex items-center justify-center cursor-pointer ${
-              activeView === 'profile'
+              isProfileInventoryActive
                 ? 'bg-gradient-to-r from-white/[0.11] to-white/[0.04] border border-white/[0.12] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]'
                 : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.05] border border-transparent hover:border-white/[0.06]'
             }`}
           >
-            {activeView === 'profile' && (
+            {isProfileInventoryActive && (
+              <motion.span
+                layoutId="sidebar-active-bar"
+                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                className="absolute left-0 inset-y-2 w-[2.5px] rounded-r-full bg-gradient-to-b from-[#6ee7b7] via-[#30b071] to-[#10b981] shadow-[0_0_10px_rgba(48,176,113,0.9)]"
+              />
+            )}
+            <User className="w-5 h-5 transition-transform duration-150 group-hover:scale-110" />
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              onNavigateProfileTab ? onNavigateProfileTab('settings') : onNavigate('profile')
+            }
+            aria-label="Настройки"
+            aria-current={isSettingsPageActive ? 'page' : undefined}
+            title="Настройки"
+            className={`group bb-tactile relative w-full h-10 rounded-[4px] flex items-center justify-center cursor-pointer ${
+              isSettingsPageActive
+                ? 'bg-gradient-to-r from-white/[0.11] to-white/[0.04] border border-white/[0.12] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]'
+                : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.05] border border-transparent hover:border-white/[0.06]'
+            }`}
+          >
+            {isSettingsPageActive && (
               <motion.span
                 layoutId="sidebar-active-bar"
                 transition={{ type: 'spring', stiffness: 420, damping: 32 }}
@@ -163,13 +202,15 @@ export function LeftSidebar({ activeView, onNavigate, onOpenSettings }: LeftSide
         })}
         <button
           type="button"
-          onClick={() => onNavigate('profile')}
+          onClick={() =>
+            onNavigateProfileTab ? onNavigateProfileTab('inventory') : onNavigate('profile')
+          }
           aria-label="Профиль"
           className={`bb-tactile flex flex-col items-center justify-center min-w-[44px] min-h-[44px] px-1.5 rounded-[4px] ${
             activeView === 'profile' ? 'text-[#34a86e] bg-white/[0.06]' : 'text-[#8e95a2] hover:text-white'
           }`}
         >
-          <Settings className="w-4 h-4" />
+          <User className="w-4 h-4" />
           <span className="text-[10px] mt-0.5 whitespace-nowrap">Профиль</span>
         </button>
       </nav>

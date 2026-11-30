@@ -14,6 +14,7 @@ import type {
   UserSettings,
 } from './types';
 import { calculateLevelInfo } from './lib/gameRules';
+import { buildAppPath, parseAppRoute, type ProfileTab } from './lib/routes';
 import { LeftSidebar } from './components/LeftSidebar';
 import { RightFeedSidebar } from './components/RightFeedSidebar';
 import { HomeHub } from './components/HomeHub';
@@ -35,8 +36,61 @@ const AUTH_TOKEN_STORAGE_KEY = 'bb_auth_token';
 const USER_SNAPSHOT_STORAGE_KEY = 'bb_user_snapshot';
 
 export default function App() {
-  const [activeView, setActiveView] = useState<AppView>('home');
-  const [selectedCaseId, setSelectedCaseId] = useState<string | null>(null);
+  const initialRoute = parseAppRoute(
+    typeof window !== 'undefined' ? window.location.pathname : '/'
+  );
+  const [activeView, setActiveView] = useState<AppView>(initialRoute.view);
+  const [selectedCaseId, setSelectedCaseId] = useState<string | null>(initialRoute.selectedCaseId);
+  const [profileTab, setProfileTab] = useState<ProfileTab>(initialRoute.profileTab);
+
+  const navigateTo = useCallback(
+    (
+      view: AppView,
+      opts?: { caseId?: string | null; profileTab?: ProfileTab; replace?: boolean }
+    ) => {
+      const nextCaseId =
+        view === 'cases'
+          ? opts && 'caseId' in opts
+            ? (opts.caseId ?? null)
+            : null
+          : null;
+      const nextProfileTab: ProfileTab =
+        view === 'profile' ? opts?.profileTab ?? 'inventory' : 'inventory';
+
+      setActiveView(view);
+      setSelectedCaseId(nextCaseId);
+      if (view === 'profile') {
+        setProfileTab(nextProfileTab);
+      }
+
+      if (typeof window !== 'undefined') {
+        const nextPath = buildAppPath({
+          view,
+          selectedCaseId: nextCaseId,
+          profileTab: nextProfileTab,
+        });
+        if (window.location.pathname !== nextPath) {
+          if (opts?.replace) {
+            window.history.replaceState({}, '', nextPath);
+          } else {
+            window.history.pushState({}, '', nextPath);
+          }
+        }
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    const onPopState = () => {
+      const parsed = parseAppRoute(window.location.pathname);
+      setActiveView(parsed.view);
+      setSelectedCaseId(parsed.selectedCaseId);
+      setProfileTab(parsed.profileTab);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<UserProfile | null>(null);
@@ -632,10 +686,9 @@ export default function App() {
       {/* Left Navigation Rail */}
       <LeftSidebar
         activeView={activeView}
-        onNavigate={(v) => {
-          setActiveView(v);
-          if (v !== 'cases') setSelectedCaseId(null);
-        }}
+        profileTab={profileTab}
+        onNavigate={(v) => navigateTo(v)}
+        onNavigateProfileTab={(tab) => navigateTo('profile', { profileTab: tab })}
         onOpenSettings={() => setQuickSettingsOpen(true)}
       />
 
@@ -643,7 +696,7 @@ export default function App() {
       <header className="md:hidden sticky top-0 z-30 h-12 px-3 bg-gradient-to-b from-[#1e232c]/95 to-[#161920]/95 backdrop-blur-md border-b border-white/10 flex items-center justify-between shadow-lg">
         <button
           type="button"
-          onClick={() => setActiveView('home')}
+          onClick={() => navigateTo('home')}
           aria-label="BROWNBEAR Главная"
           className="bb-tactile cursor-pointer"
         >
@@ -654,7 +707,7 @@ export default function App() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setActiveView('profile')}
+              onClick={() => navigateTo('profile', { profileTab: 'inventory' })}
               className="bb-tactile font-mono-num text-xs font-bold text-white px-2.5 py-1 rounded-[3px] bg-[#252c37] border border-white/[0.08] inline-flex items-center gap-1 cursor-pointer"
             >
               <AnimatedBalance value={user.balance} />
@@ -693,15 +746,10 @@ export default function App() {
                 user={user}
                 cases={cases}
                 siteStats={siteStats}
-                onNavigate={setActiveView}
-                onOpenCase={(caseId) => {
-                  setSelectedCaseId(caseId);
-                  setActiveView('cases');
-                }}
+                onNavigate={(v) => navigateTo(v)}
+                onOpenCase={(caseId) => navigateTo('cases', { caseId })}
                 onClaimMonthly={handleClaimMonthly}
-                onOpenRewardsTab={() => {
-                  setActiveView('profile');
-                }}
+                onOpenRewardsTab={() => navigateTo('profile', { profileTab: 'profile' })}
               />
             )}
 
@@ -712,8 +760,8 @@ export default function App() {
                 balance={user?.balance ?? 0}
                 selectedCaseId={selectedCaseId}
                 siteStats={siteStats}
-                onNavigate={setActiveView}
-                onSelectCase={setSelectedCaseId}
+                onNavigate={(v) => navigateTo(v)}
+                onSelectCase={(caseId) => navigateTo('cases', { caseId })}
                 onOpenCasesApi={handleOpenCases}
                 onSellItemsApi={handleSellItems}
                 onCelebrate={triggerCelebration}
@@ -747,6 +795,8 @@ export default function App() {
             {activeView === 'profile' && (
               <ProfileView
                 user={user}
+                activeTab={profileTab}
+                onTabChange={(tab) => navigateTo('profile', { profileTab: tab })}
                 onRequireAuth={() => setAuthOpen(true)}
                 onLogout={handleLogout}
                 onSellItemsApi={handleSellItems}
@@ -766,10 +816,8 @@ export default function App() {
           else setPaymentOpen(true);
         }}
         onOpenAuth={() => setAuthOpen(true)}
-        onOpenLeaderboard={() => {
-          setActiveView('profile');
-        }}
-        onOpenProfile={() => setActiveView('profile')}
+        onOpenLeaderboard={() => navigateTo('profile', { profileTab: 'profile' })}
+        onOpenProfile={() => navigateTo('profile', { profileTab: 'inventory' })}
         onTriggerTestLogin={() => void handleTestLogin()}
       />
 
