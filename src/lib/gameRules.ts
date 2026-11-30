@@ -140,6 +140,23 @@ export function computeFortuneWheelTargetRotation(
 }
 
 /**
+ * Computes the cumulative clockwise CSS rotation (degrees) for the rotating Upgrader arrow pointer
+ * around a stationary wheel (where 0° = 12 o'clock top, 180° = 6 o'clock bottom center of win arc)
+ * so the pointer stops dead-center on `landedDeg`.
+ */
+export function computeArrowPointerTargetRotation(
+  currentArrowDeg: number,
+  landedDeg: number,
+  extraTurns: number = 6
+): number {
+  const normLanded = ((landedDeg % 360) + 360) % 360;
+  const currentMod = ((currentArrowDeg % 360) + 360) % 360;
+  const deltaToTarget = (normLanded - currentMod + 360) % 360;
+  const turnsDeg = Math.max(1, Math.floor(extraTurns)) * 360;
+  return Math.round((currentArrowDeg + turnsDeg + deltaToTarget) * 100) / 100;
+}
+
+/**
  * Given a cumulative clockwise wheel rotation `wheelDeg`, returns which degree mark
  * on the unrotated wheel is currently positioned directly under the 12 o'clock flapper.
  */

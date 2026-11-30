@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronsUp, FastForward, Lock, Search, Sparkles, X, Zap } from 'lucide-react';
+import { ChevronsUp, FastForward, Lock, Search, Sparkles, Volume2, VolumeX, X, Zap } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { InventoryItem, SkinDefinition } from '../types';
 import {
   calculateUpgradeChance,
-  computeFortuneWheelTargetRotation,
+  computeArrowPointerTargetRotation,
   isRareSkinRarity,
   RARITY_META,
 } from '../lib/gameRules';
@@ -42,13 +42,14 @@ interface SpinSnapshot {
 }
 
 const MULTIPLIERS = [1.75, 2, 3, 5, 10, 25];
-const IDLE_NEEDLE_DEG = 0;
+const CHANCE_PRESETS = [30, 50, 75] as const;
+const IDLE_NEEDLE_DEG = 180;
 
 function getChanceSubtitle(chancePct: number): string {
-  if (chancePct <= 0) return 'Выбери скин';
+  if (chancePct <= 0) return 'Выберите скин';
   if (chancePct < 15) return 'Очень низкий шанс';
   if (chancePct < 35) return 'Неплохой шанс';
-  if (chancePct < 50) return 'Средний шанс';
+  if (chancePct < 58) return 'Средний шанс';
   return 'Высокий шанс';
 }
 
@@ -62,7 +63,7 @@ export function UpgraderView({
   onCelebrate,
   onRequireAuth,
 }: UpgraderViewProps) {
-  const { triggerSound } = useSoundEffects();
+  const { soundEnabled, toggleSound, triggerSound } = useSoundEffects();
   const [leftTab, setLeftTab] = useState<'inventory' | 'balance'>('inventory');
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(
     inventory[0]?.instanceId ?? null
@@ -70,6 +71,7 @@ export function UpgraderView({
   const [balanceStake, setBalanceStake] = useState<number>(250);
   const [selectedTargetId, setSelectedTargetId] = useState<string | null>(null);
   const [activeMultiplier, setActiveMultiplier] = useState<number | null>(2);
+  const [activeChancePreset, setActiveChancePreset] = useState<number | null>(null);
   const [fastMode, setFastMode] = useState(false);
 
   const [leftSearch, setLeftSearch] = useState('');
@@ -82,9 +84,7 @@ export function UpgraderView({
 
   const [isSpinning, setIsSpinning] = useState(false);
   const [needleDeg, setNeedleDeg] = useState(IDLE_NEEDLE_DEG);
-  const [lastLandedDeg, setLastLandedDeg] = useState<number>(0);
-  const [flapperTilt, setFlapperTilt] = useState<number>(0);
-  const [activeLedIdx, setActiveLedIdx] = useState<number>(0);
+  const [lastLandedDeg, setLastLandedDeg] = useState<number>(IDLE_NEEDLE_DEG);
   const [spinSnapshot, setSpinSnapshot] = useState<SpinSnapshot | null>(null);
   const [upgradeResult, setUpgradeResult] = useState<{
     won: boolean;
@@ -146,6 +146,7 @@ export function UpgraderView({
     : Math.max(0, balanceStake);
 
   const pickMultiplier = (mult: number, overrideInput?: number) => {
+    setActiveChancePreset(null);
     setActiveMultiplier(mult);
     const val = overrideInput ?? inputValue;
     if (val <= 0) return;
@@ -153,6 +154,23 @@ export function UpgraderView({
     const candidates = skins
       .filter((s) => s.basePrice >= val * 1.15)
       .sort((a, b) => Math.abs(a.basePrice - idealPrice) - Math.abs(b.basePrice - idealPrice));
+    if (candidates[0]) {
+      setSelectedTargetId(candidates[0].id);
+    }
+  };
+
+  const pickChancePreset = (targetPct: number, overrideInput?: number) => {
+    setActiveMultiplier(null);
+    setActiveChancePreset(targetPct);
+    const val = overrideInput ?? inputValue;
+    if (val <= 0) return;
+    const candidates = skins
+      .filter((s) => s.basePrice > val * 1.05)
+      .sort((a, b) => {
+        const chA = calculateUpgradeChance(val, a.basePrice, levelLuckBonusPct);
+        const chB = calculateUpgradeChance(val, b.basePrice, levelLuckBonusPct);
+        return Math.abs(chA - targetPct) - Math.abs(chB - targetPct);
+      });
     if (candidates[0]) {
       setSelectedTargetId(candidates[0].id);
     }
@@ -283,56 +301,46 @@ export function UpgraderView({
       pendingResultRef.current = res;
       setLastLandedDeg(res.landedDeg);
 
-      // Compute cumulative clockwise Wheel of Fortune rotation so res.landedDeg stops dead-center under top flapper
+      // Compute cumulative clockwise arrow rotation so res.landedDeg stops dead-center on the stationary dial
       const prefersReducedMotion =
         typeof window !== 'undefined' &&
         window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       const instantSpin = fastMode || prefersReducedMotion;
       const extraTurns = instantSpin ? 2 : 7;
       const startDeg = needleDeg;
-      const targetWheelDeg = computeFortuneWheelTargetRotation(
+      const targetArrowDeg = computeArrowPointerTargetRotation(
         startDeg,
         res.landedDeg,
         extraTurns
       );
-      targetDegRef.current = targetWheelDeg;
+      targetDegRef.current = targetArrowDeg;
 
       const duration = instantSpin ? 520 : 4800;
       const startTime = performance.now();
-      let lastPegIdx = Math.floor(startDeg / 10);
+      let lastTickSeg = Math.floor(startDeg / 10);
       let lastTickSoundAt = 0;
-      let currentTilt = 0;
 
       const stepFrame = (now: number) => {
         const elapsed = now - startTime;
         const progress = Math.min(1, elapsed / duration);
-        // Smooth high-inertia casino wheel deceleration (fast blastoff -> suspenseful final pegs)
         const eased = 1 - Math.pow(1 - progress, 4.15);
-        const curDeg = startDeg + (targetWheelDeg - startDeg) * eased;
+        const curDeg = startDeg + (targetArrowDeg - startDeg) * eased;
         setNeedleDeg(curDeg);
 
-        const curPegIdx = Math.floor(curDeg / 10);
-        if (curPegIdx > lastPegIdx) {
-          lastPegIdx = curPegIdx;
-          const speedFactor = Math.max(0.42, 1 - progress * 0.65);
-          currentTilt = -28 * speedFactor;
-          setActiveLedIdx(curPegIdx % 36);
-          if (now - lastTickSoundAt >= 42) {
+        const curTickSeg = Math.floor(curDeg / 10);
+        if (curTickSeg > lastTickSeg) {
+          lastTickSeg = curTickSeg;
+          if (now - lastTickSoundAt >= 40) {
             lastTickSoundAt = now;
-            triggerSound('case_tick', { pitch: Math.round(680 - progress * 210) });
+            triggerSound('case_tick', { pitch: Math.round(700 - progress * 220) });
           }
-        } else {
-          currentTilt *= 0.78;
-          if (Math.abs(currentTilt) < 0.4) currentTilt = 0;
         }
-        setFlapperTilt(currentTilt);
 
         if (progress < 1) {
           rafSpinRef.current = window.requestAnimationFrame(stepFrame);
         } else {
           rafSpinRef.current = null;
-          setNeedleDeg(targetWheelDeg);
-          setFlapperTilt(0);
+          setNeedleDeg(targetArrowDeg);
           if (pendingResultRef.current) {
             finalizeSpin(pendingResultRef.current);
           }
@@ -343,7 +351,6 @@ export function UpgraderView({
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Ошибка апгрейда');
       setIsSpinning(false);
-      setFlapperTilt(0);
       setSpinSnapshot(null);
       pendingResultRef.current = null;
     }
@@ -352,7 +359,6 @@ export function UpgraderView({
   const handleSkipSpin = () => {
     if (!isSpinning || !pendingResultRef.current) return;
     setNeedleDeg(targetDegRef.current);
-    setFlapperTilt(0);
     finalizeSpin(pendingResultRef.current);
   };
 
@@ -381,25 +387,16 @@ export function UpgraderView({
   const shownBalanceStake = spinSnapshot ? spinSnapshot.balanceStake : balanceStake;
   const shownTarget = spinSnapshot ? spinSnapshot.targetSkin : selectedTarget;
 
-  // Precision Wheel of Fortune Geometry (150, 150 center, R=112)
-  const wheelCenter = 150;
-  const wheelArcRadius = 112;
+  // Stationary Wheel Geometry (150, 150 center, R=106 track)
+  const wheelArcRadius = 106;
   const circumference = 2 * Math.PI * wheelArcRadius;
   const displayChance = upgradeResult?.chancePct ?? spinSnapshot?.chancePct ?? chancePct;
   const spanDeg = (displayChance / 100) * 360;
   const halfSpanDeg = spanDeg / 2;
-  const greenStroke = (displayChance / 100) * circumference;
+  const amberStroke = (displayChance / 100) * circumference;
   // SVG circle stroke starts at 3 o'clock (+90° from top). Rotating by (90 - halfSpanDeg)
-  // centers the emerald winning wedge symmetrically at 6 o'clock (180° bottom) on the unrotated wheel!
-  const liquidStartRotate = 90 - halfSpanDeg;
-  const wedgeRad = (Math.min(359.5, spanDeg) * Math.PI) / 180;
-  const wedgeX2 = wheelCenter + wheelArcRadius * Math.cos(wedgeRad);
-  const wedgeY2 = wheelCenter + wheelArcRadius * Math.sin(wedgeRad);
-  const wedgeLargeArc = spanDeg > 180 ? 1 : 0;
-  const wedgePathD =
-    displayChance > 0
-      ? `M ${wheelCenter} ${wheelCenter} L ${wheelCenter + wheelArcRadius} ${wheelCenter} A ${wheelArcRadius} ${wheelArcRadius} 0 ${wedgeLargeArc} 1 ${wedgeX2.toFixed(2)} ${wedgeY2.toFixed(2)} Z`
-      : '';
+  // centers the glowing amber/orange winning arc symmetrically around 6 o'clock (0% bottom).
+  const arcStartRotate = 90 - halfSpanDeg;
 
   const activeMultDisplay =
     shownSource && shownTarget
@@ -409,786 +406,509 @@ export function UpgraderView({
       : null;
 
   return (
-    <div className="p-4 md:p-5 pb-20 md:pb-8 max-w-[1140px] mx-auto space-y-4 relative z-10">
-      {/* Header Bar */}
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-baseline gap-3">
-          <h1 className="font-display text-[28px] font-bold tracking-wider text-white uppercase leading-none drop-shadow-[0_4px_16px_rgba(0,0,0,0.75)]">
-            КОЛЕСО АПГРЕЙДА
-          </h1>
-          {isAuthenticated && levelLuckBonusPct > 0 && (
-            <span className="text-[11px] font-mono-num text-[#34d399] font-semibold">
-              +{levelLuckBonusPct}% бонус уровня
-            </span>
-          )}
-        </div>
-        <div className="flex items-center gap-2 text-[11px] font-mono-num text-slate-300">
-          <Sparkles className="w-3.5 h-3.5 text-[#f59e0b]" />
-          <span>Коэффициент до x25 · До 80% шанса</span>
-        </div>
-      </header>
-
-      {/* Main 4K Wheel of Fortune Vault Arena */}
-      <section className="bb-stage-4k bb-grid-mesh rounded-[4px] px-4 md:px-7 pt-3.5 pb-6 relative overflow-hidden">
-        {/* Dynamic Ambient Spotlight + Volumetric Overhead Beam */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 transition-opacity duration-500"
-          style={{
-            background: upgradeResult?.won
-              ? 'radial-gradient(circle at 50% 46%, rgba(52,211,153,0.28) 0%, rgba(16,185,129,0.08) 38%, transparent 66%)'
-              : upgradeResult && !upgradeResult.won
-              ? 'radial-gradient(circle at 50% 46%, rgba(239,68,68,0.24) 0%, transparent 64%)'
-              : isSpinning
-              ? 'radial-gradient(circle at 50% 46%, rgba(245,158,11,0.18) 0%, rgba(52,211,153,0.12) 40%, transparent 68%)'
-              : 'radial-gradient(circle at 50% 46%, rgba(16,185,129,0.11) 0%, rgba(245,158,11,0.06) 36%, transparent 66%)',
-          }}
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 h-[270px] opacity-65"
-          style={{
-            background:
-              'conic-gradient(from 180deg at 50% 0%, transparent 152deg, rgba(251,191,36,0.09) 172deg, rgba(255,255,255,0.14) 180deg, rgba(52,211,153,0.09) 188deg, transparent 208deg)',
-          }}
-        />
-
-        {/* Centered BROWNBEAR HUD Bracket Crest */}
-        <div className="flex justify-center mb-3 relative z-10">
-          <div className="bb-hud-crest">
-            <span className="font-display text-[15px] font-bold tracking-[0.22em] text-white uppercase drop-shadow-[0_2px_10px_rgba(224,83,60,0.28)]">
-              BROWN<span className="text-[#e0533c]">BEAR</span>
-            </span>
-          </div>
+    <div className="p-4 md:p-5 pb-20 md:pb-8 max-w-[1160px] mx-auto space-y-4 relative z-10">
+      {/* Main Frosted Glass Upgrader Arena Matching Reference Layout */}
+      <section className="rounded-[4px] border border-white/[0.08] bg-[#21252d]/65 backdrop-blur-xl shadow-[0_32px_80px_-24px_rgba(0,0,0,0.92)] p-3 md:p-4 relative overflow-hidden">
+        {/* Top-Left Fast Mode (Lightning) & Sound Toggle Buttons */}
+        <div className="flex items-center gap-1.5 mb-2.5 relative z-20">
+          <button
+            type="button"
+            onClick={() => setFastMode((v) => !v)}
+            aria-label="Быстрый режим апгрейда"
+            aria-pressed={fastMode}
+            title={fastMode ? 'Быстрый режим (Молния): ВКЛ' : 'Быстрый режим (Молния): ВЫКЛ'}
+            className={`bb-tactile w-8 h-8 rounded-[3px] border flex items-center justify-center cursor-pointer ${
+              fastMode
+                ? 'bg-gradient-to-b from-[#f59e0b] to-[#d97706] border-[#fde68a]/65 text-slate-950 shadow-[0_0_14px_rgba(245,158,11,0.55)]'
+                : 'bg-[#2a2f39]/90 border-white/[0.08] text-slate-400 hover:text-white hover:border-white/20'
+            }`}
+          >
+            <Zap className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={toggleSound}
+            aria-label={soundEnabled ? 'Выключить звук' : 'Включить звук'}
+            aria-pressed={soundEnabled}
+            title={soundEnabled ? 'Звук включён' : 'Звук выключен'}
+            className={`bb-tactile w-8 h-8 rounded-[3px] border flex items-center justify-center cursor-pointer ${
+              soundEnabled
+                ? 'bg-gradient-to-b from-[#336a8a] to-[#244c64] border-sky-300/35 text-sky-100 shadow-[0_0_12px_rgba(56,189,248,0.28)]'
+                : 'bg-[#2a2f39]/90 border-white/[0.08] text-slate-400 hover:text-white hover:border-white/20'
+            }`}
+          >
+            {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+          </button>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-[1fr_360px_1fr] gap-5 items-start relative z-10">
-          {/* Left Source Slot (h-[234px] aligned symmetrically with the 344px Turbine Wheel) */}
-          <div className="bb-slot-3d rounded-[4px] p-3.5 h-[234px] lg:mt-[38px] flex flex-col justify-between text-center relative overflow-hidden">
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-4 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/25 to-transparent"
-            />
-            {!isAuthenticated ? (
-              <div className="h-full flex flex-col items-center justify-center gap-2 text-xs text-slate-400">
-                <WeaponSilhouette className="w-36 h-16" />
-                <div className="font-bold text-slate-300 leading-tight">
-                  Войдите в аккаунт,
-                  <br />
-                  чтобы выбрать скин
-                </div>
+        {/* 3-Column Arena Grid */}
+        <div className="grid grid-cols-1 lg:grid-cols-[1fr_348px_1fr] gap-4 items-stretch relative z-10">
+          {/* LEFT COLUMN: Source Panel + Bottom "Добавить баланс" Bar */}
+          <div className="flex flex-col gap-2.5">
+            <div className="bb-upgrader-panel rounded-[3px] flex-1 min-h-[304px] flex flex-col overflow-hidden">
+              {/* Top Header Bar */}
+              <div className="px-4 py-2.5 bg-[#1b1f26]/85 border-b border-white/[0.07] text-xs font-semibold text-slate-300">
+                Выберите предметы и баланс для использования
               </div>
-            ) : activeLeftTab === 'inventory' ? (
-              shownSource ? (
-                <>
-                  <div
-                    className="pointer-events-none absolute inset-0 opacity-30"
-                    style={{
-                      background: `radial-gradient(circle at 50% 45%, ${RARITY_META[shownSource.rarity].color}55 0%, transparent 68%)`,
-                    }}
-                  />
-                  {/* Top Bar: Price + Clear X */}
-                  <div className="flex items-center justify-between relative z-10">
-                    <div className="font-mono-num text-xs font-bold text-slate-100 inline-flex items-center gap-1">
-                      <span>{shownSource.price.toLocaleString('ru-RU')}</span>
-                      <BearCoinIcon className="w-3.5 h-3.5" />
-                    </div>
-                    <button
-                      type="button"
-                      disabled={isSpinning}
-                      onClick={() => {
-                        setSelectedSourceId(null);
-                        setSpinSnapshot(null);
-                        setUpgradeResult(null);
-                        setNeedleDeg(IDLE_NEEDLE_DEG);
-                      }}
-                      aria-label="Убрать выбранный скин"
-                      className="p-1 rounded-[2px] text-slate-400 hover:text-white hover:bg-white/10 disabled:opacity-30 cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
 
-                  {/* Center Artwork + Name */}
-                  <div className="flex flex-col items-center justify-center relative z-10">
-                    <div className="w-40 h-24 mb-1">
-                      <WeaponArtwork
-                        imageUrl={shownSource.imageUrl}
-                        weapon={shownSource.weapon}
-                        skinName={shownSource.skinName}
-                        category={shownSource.category}
-                        rarity={shownSource.rarity}
-                        accentColor={shownSource.accentColor}
-                        secondaryColor={shownSource.secondaryColor}
-                      />
-                    </div>
-                    <div className="text-[11px] text-[#9aa1ad] leading-tight">
-                      {shownSource.weapon}
-                    </div>
-                    <div className="text-xs font-bold text-white truncate max-w-full">
-                      {shownSource.skinName} [{shownSource.wear}]
-                    </div>
-                  </div>
-
-                  {/* Bottom Bar: Итого + Total Price */}
-                  <div className="flex items-center justify-between pt-2 border-t border-white/[0.06] relative z-10 text-xs">
-                    <span className="text-slate-400 font-medium">Итого</span>
-                    <span className="font-mono-num font-bold text-[#34a86e] inline-flex items-center gap-1">
-                      <span>{shownSource.price.toLocaleString('ru-RU')}</span>
-                      <BearCoinIcon className="w-3.5 h-3.5" />
+              {/* Frosted Plus-Crosshair Body */}
+              <div className="bb-plus-mesh flex-1 p-4 flex flex-col justify-between relative">
+                {!isAuthenticated ? (
+                  <div className="flex-1 flex flex-col items-center justify-center text-center">
+                    <span className="text-xs font-medium text-slate-400">
+                      Выбранные предметы появятся здесь
                     </span>
                   </div>
-                </>
-              ) : (
-                <div className="h-full flex flex-col items-center justify-center gap-2 text-xs text-slate-400">
-                  <WeaponSilhouette className="w-36 h-16" />
-                  <div className="font-bold text-slate-200 leading-tight">
-                    Выберите скин
-                    <br />
-                    для улучшения
+                ) : activeLeftTab === 'inventory' ? (
+                  shownSource ? (
+                    <>
+                      <div
+                        className="pointer-events-none absolute inset-0 opacity-28"
+                        style={{
+                          background: `radial-gradient(circle at 50% 48%, ${RARITY_META[shownSource.rarity].color}55 0%, transparent 66%)`,
+                        }}
+                      />
+                      <div className="flex items-center justify-between relative z-10">
+                        <div className="font-mono-num text-xs font-bold text-white inline-flex items-center gap-1">
+                          <span>{shownSource.price.toLocaleString('ru-RU')}</span>
+                          <BearCoinIcon className="w-3.5 h-3.5" />
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isSpinning}
+                          onClick={() => {
+                            setSelectedSourceId(null);
+                            setSpinSnapshot(null);
+                            setUpgradeResult(null);
+                            setNeedleDeg(IDLE_NEEDLE_DEG);
+                          }}
+                          aria-label="Убрать выбранный скин"
+                          className="p-1 rounded-[2px] text-slate-400 hover:text-white hover:bg-white/10 disabled:opacity-30 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      <div className="flex flex-col items-center justify-center text-center relative z-10 my-auto">
+                        <div className="w-44 h-28 mb-2">
+                          <WeaponArtwork
+                            imageUrl={shownSource.imageUrl}
+                            weapon={shownSource.weapon}
+                            skinName={shownSource.skinName}
+                            category={shownSource.category}
+                            rarity={shownSource.rarity}
+                            accentColor={shownSource.accentColor}
+                            secondaryColor={shownSource.secondaryColor}
+                          />
+                        </div>
+                        <div className="text-[11px] text-slate-300/80 leading-tight">
+                          {shownSource.weapon}
+                        </div>
+                        <div className="text-sm font-bold text-white truncate max-w-full mt-0.5">
+                          {shownSource.skinName} [{shownSource.wear}]
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between pt-2 border-t border-white/[0.06] relative z-10 text-xs">
+                        <span className="text-slate-400">Итого</span>
+                        <span className="font-mono-num font-bold text-[#f59e0b] inline-flex items-center gap-1">
+                          <span>{shownSource.price.toLocaleString('ru-RU')}</span>
+                          <BearCoinIcon className="w-3.5 h-3.5" />
+                        </span>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="flex-1 flex flex-col items-center justify-center text-center">
+                      <span className="text-xs font-medium text-slate-400">
+                        Выбранные предметы появятся здесь
+                      </span>
+                    </div>
+                  )
+                ) : (
+                  <div className="flex-1 flex flex-col justify-between relative z-10">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-slate-200">Ставка балансом</span>
+                      <button
+                        type="button"
+                        disabled={isSpinning}
+                        onClick={() => {
+                          setLeftTab('inventory');
+                          setSpinSnapshot(null);
+                          setUpgradeResult(null);
+                          setNeedleDeg(IDLE_NEEDLE_DEG);
+                        }}
+                        className="text-[11px] text-slate-400 hover:text-white cursor-pointer"
+                      >
+                        Сбросить
+                      </button>
+                    </div>
+                    <div className="flex flex-col items-center justify-center my-auto space-y-2">
+                      <div className="inline-flex items-center gap-2 font-mono-num text-3xl font-extrabold text-white">
+                        <span>{shownBalanceStake.toLocaleString('ru-RU')}</span>
+                        <BearCoinIcon className="w-6 h-6" />
+                      </div>
+                      <span className="text-[11px] text-slate-400">
+                        Регулируйте сумму ползунком ниже
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between pt-2 border-t border-white/[0.06] text-xs">
+                      <span className="text-slate-400">Итого</span>
+                      <span className="font-mono-num font-bold text-[#f59e0b] inline-flex items-center gap-1">
+                        <span>{shownBalanceStake.toLocaleString('ru-RU')}</span>
+                        <BearCoinIcon className="w-3.5 h-3.5" />
+                      </span>
+                    </div>
                   </div>
-                </div>
-              )
-            ) : (
-              <div className="h-full flex flex-col justify-between relative z-10">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-300">Ставка балансом</span>
-                  <span className="font-mono-num text-slate-400">
-                    Макс: {Math.floor(balance).toLocaleString('ru-RU')}
-                  </span>
-                </div>
-                <div className="space-y-3">
-                  <input
-                    type="range"
-                    min={10}
-                    max={Math.max(100, Math.floor(balance))}
-                    step={10}
-                    disabled={isSpinning}
-                    value={Math.min(shownBalanceStake, Math.max(100, balance))}
-                    onChange={(e) => {
-                      setSpinSnapshot(null);
-                      setUpgradeResult(null);
-                      setBalanceStake(Number(e.target.value));
-                    }}
-                    aria-label="Сумма ставки с баланса"
-                    className="w-full accent-[#2ca36c]"
-                  />
-                  <div className="flex items-center justify-center gap-2">
-                    <input
-                      type="number"
-                      min={10}
-                      max={Math.max(10, Math.floor(balance))}
-                      disabled={isSpinning}
-                      value={shownBalanceStake}
-                      onChange={(e) => {
-                        setSpinSnapshot(null);
-                        setUpgradeResult(null);
-                        setBalanceStake(Math.max(0, Number(e.target.value)));
-                      }}
-                      className="w-28 px-2.5 py-1.5 rounded-[2px] bb-input text-center font-mono-num text-sm font-bold"
-                    />
-                    <BearCoinIcon className="w-4 h-4" />
-                  </div>
-                </div>
-                <div className="flex items-center justify-between pt-2 border-t border-white/[0.06] text-xs">
-                  <span className="text-slate-400 font-medium">Итого</span>
-                  <span className="font-mono-num font-bold text-[#34a86e] inline-flex items-center gap-1">
-                    <span>{shownBalanceStake.toLocaleString('ru-RU')}</span>
-                    <BearCoinIcon className="w-3.5 h-3.5" />
-                  </span>
-                </div>
+                )}
               </div>
-            )}
+            </div>
+
+            {/* Bottom Attached Bar: "Добавить баланс" + Slider + Max */}
+            <div className="bb-upgrader-panel rounded-[3px] px-3.5 py-2.5 flex items-center gap-3">
+              <div className="flex items-center gap-2 shrink-0">
+                <BearCoinIcon className="w-4 h-4" />
+                <span className="text-xs font-semibold text-slate-200">Добавить баланс</span>
+              </div>
+
+              <div className="flex-1 flex flex-col gap-1 min-w-0">
+                <div className="flex items-center justify-between text-[11px] font-mono-num">
+                  <span className="inline-flex items-center gap-1 font-bold text-white">
+                    <BearCoinIcon className="w-3 h-3" />
+                    <span>
+                      {isAuthenticated
+                        ? (activeLeftTab === 'balance' ? shownBalanceStake : 0).toLocaleString('ru-RU')
+                        : 0}
+                    </span>
+                  </span>
+                  <span className="text-slate-400 inline-flex items-center gap-1">
+                    <span>Макс.</span>
+                    <BearCoinIcon className="w-3 h-3" />
+                    <span>{isAuthenticated ? Math.floor(balance).toLocaleString('ru-RU') : 0}</span>
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={isAuthenticated ? Math.max(100, Math.floor(balance)) : 0}
+                  step={10}
+                  disabled={!isAuthenticated || isSpinning}
+                  value={
+                    isAuthenticated
+                      ? activeLeftTab === 'balance'
+                        ? Math.min(shownBalanceStake, Math.max(100, Math.floor(balance)))
+                        : 0
+                      : 0
+                  }
+                  onChange={(e) => {
+                    const nextVal = Number(e.target.value);
+                    setSpinSnapshot(null);
+                    setUpgradeResult(null);
+                    setNeedleDeg(IDLE_NEEDLE_DEG);
+                    if (nextVal > 0) {
+                      setLeftTab('balance');
+                      setBalanceStake(nextVal);
+                    } else {
+                      setLeftTab('inventory');
+                      setBalanceStake(0);
+                    }
+                  }}
+                  aria-label="Сумма ставки с баланса"
+                  className="w-full h-1.5 rounded-full accent-[#ea580c] cursor-pointer disabled:opacity-45"
+                />
+              </div>
+            </div>
           </div>
 
-          {/* Center 4K Monumental Casino-Vault Turbine Wheel */}
-          <div className="flex flex-col items-center relative">
-            {/* Animated Plasma Conduits linking Left & Right Pedestals to the Stator Clamps */}
-            <div
-              aria-hidden="true"
-              className="hidden lg:block pointer-events-none absolute top-[168px] -left-7 w-9 h-[3px] rounded-full overflow-hidden bg-black/50 border border-white/[0.08]"
-            >
-              <div
-                className="bb-conduit-flow w-full h-full"
-                style={{
-                  backgroundImage:
-                    displayChance > 0
-                      ? 'repeating-linear-gradient(90deg, transparent 0px, #34d399 8px, #fbbf24 14px, transparent 22px)'
-                      : 'repeating-linear-gradient(90deg, transparent 0px, rgba(52,211,153,0.45) 8px, transparent 18px)',
-                }}
-              />
-            </div>
-            <div
-              aria-hidden="true"
-              className="hidden lg:block pointer-events-none absolute top-[168px] -right-7 w-9 h-[3px] rounded-full overflow-hidden bg-black/50 border border-white/[0.08]"
-            >
-              <div
-                className="bb-conduit-flow w-full h-full"
-                style={{
-                  backgroundImage:
-                    displayChance > 0
-                      ? 'repeating-linear-gradient(90deg, transparent 0px, #fbbf24 8px, #34d399 14px, transparent 22px)'
-                      : 'repeating-linear-gradient(90deg, transparent 0px, rgba(251,191,36,0.45) 8px, transparent 18px)',
-                }}
-              />
+          {/* CENTER COLUMN: Brand Crest + Stationary Dial with Rotating Arrow + АПГРЕЙД Button */}
+          <div className="flex flex-col items-center justify-between gap-2.5">
+            {/* Top Centered Brand Strip */}
+            <div className="w-full py-2 px-4 rounded-[3px] bg-gradient-to-r from-transparent via-[#1c2028]/85 to-transparent border-y border-white/[0.06] flex items-center justify-center gap-2">
+              <svg viewBox="0 0 36 36" className="w-5 h-5 shrink-0" aria-hidden="true">
+                <polygon
+                  points="18,2 32,10 32,26 18,34 4,26 4,10"
+                  fill="#1e1b18"
+                  stroke="#f59e0b"
+                  strokeWidth="2.4"
+                />
+                <path
+                  d="M11 14 L14 10 L18 13 L22 10 L25 14 L23 23 L18 26 L13 23 Z"
+                  fill="#f59e0b"
+                />
+                <circle cx="15" cy="17" r="1.4" fill="#18181b" />
+                <circle cx="21" cy="17" r="1.4" fill="#18181b" />
+              </svg>
+              <span className="font-display text-base font-black italic tracking-[0.14em] text-white uppercase">
+                BROWN<span className="text-[#f59e0b]">BEAR</span>
+              </span>
             </div>
 
-            <div className="relative w-[296px] h-[296px] sm:w-[344px] sm:h-[344px] flex items-center justify-center drop-shadow-[0_28px_56px_rgba(0,0,0,0.95)]">
-              {/* Stationary Outer Serrated Gear Stator, 4 Cardinal Clamps & 36 Recessed Stadium Bulbs */}
-              <svg viewBox="0 0 340 340" className="absolute inset-0 w-full h-full pointer-events-none">
+            {/* Stationary Wheel + Rotating Arrow Pointer */}
+            <div className="relative w-[290px] h-[290px] sm:w-[316px] sm:h-[316px] flex items-center justify-center select-none">
+              <svg viewBox="0 0 300 300" className="w-full h-full">
                 <defs>
-                  <linearGradient id="fortuneHousingMetal" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stopColor="#94a3b8" />
-                    <stop offset="22%" stopColor="#334155" />
-                    <stop offset="52%" stopColor="#141821" />
-                    <stop offset="78%" stopColor="#28303d" />
-                    <stop offset="100%" stopColor="#64748b" />
+                  <linearGradient id="amberWinArcGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+                    <stop offset="0%" stopColor="#9a3412" />
+                    <stop offset="35%" stopColor="#ea580c" />
+                    <stop offset="72%" stopColor="#f59e0b" />
+                    <stop offset="100%" stopColor="#fb923c" />
                   </linearGradient>
-                  <linearGradient id="fortuneGoldTrim" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stopColor="#fde68a" />
-                    <stop offset="45%" stopColor="#d97706" />
-                    <stop offset="100%" stopColor="#78350f" />
-                  </linearGradient>
-                  <radialGradient id="wheelGlowAura" cx="50%" cy="50%" r="52%">
+                  <radialGradient id="amberInnerGlow" cx="50%" cy="50%" r="55%">
+                    <stop offset="45%" stopColor="rgba(234,88,12,0.06)" />
+                    <stop offset="82%" stopColor="rgba(234,88,12,0.34)" />
+                    <stop offset="100%" stopColor="rgba(245,158,11,0.58)" />
+                  </radialGradient>
+                  <radialGradient id="hubCoreGrad" cx="50%" cy="32%" r="68%">
                     <stop
-                      offset="62%"
+                      offset="0%"
                       stopColor={
                         upgradeResult?.won
-                          ? 'rgba(52,211,153,0.42)'
+                          ? '#163829'
                           : upgradeResult && !upgradeResult.won
-                          ? 'rgba(239,68,68,0.34)'
-                          : isSpinning
-                          ? 'rgba(251,191,36,0.28)'
-                          : 'rgba(52,211,153,0.18)'
+                          ? '#3a1a22'
+                          : '#262b34'
                       }
                     />
-                    <stop offset="100%" stopColor="transparent" />
+                    <stop offset="100%" stopColor="#14171d" />
                   </radialGradient>
+                  <filter id="amberArcGlow" x="-25%" y="-25%" width="150%" height="150%">
+                    <feDropShadow
+                      dx="0"
+                      dy="0"
+                      stdDeviation="5"
+                      floodColor="#f59e0b"
+                      floodOpacity="0.65"
+                    />
+                  </filter>
                 </defs>
 
-                {/* Reactive outer bezel glow halo */}
-                <circle cx="170" cy="170" r="168" fill="url(#wheelGlowAura)" />
-
-                {/* 48 Serrated Milled Gear Teeth on Outer Stator Rim */}
+                {/* 48 Stationary Outer Perimeter Precision Ticks */}
                 {Array.from({ length: 48 }).map((_, idx) => {
-                  const angle = (idx / 48) * Math.PI * 2;
-                  const x1 = 170 + Math.cos(angle) * 159;
-                  const y1 = 170 + Math.sin(angle) * 159;
-                  const x2 = 170 + Math.cos(angle) * 165;
-                  const y2 = 170 + Math.sin(angle) * 165;
+                  const angle = (idx / 48) * Math.PI * 2 - Math.PI / 2;
+                  const isCardinal = idx % 12 === 0;
+                  const r1 = 132;
+                  const r2 = isCardinal ? 147 : 142;
                   return (
                     <line
-                      key={`gear_${idx}`}
-                      x1={x1}
-                      y1={y1}
-                      x2={x2}
-                      y2={y2}
-                      stroke={idx % 4 === 0 ? '#94a3b8' : '#475569'}
-                      strokeWidth={idx % 4 === 0 ? 4.2 : 2.6}
-                      strokeLinecap="butt"
+                      key={`outer_tick_${idx}`}
+                      x1={150 + Math.cos(angle) * r1}
+                      y1={150 + Math.sin(angle) * r1}
+                      x2={150 + Math.cos(angle) * r2}
+                      y2={150 + Math.sin(angle) * r2}
+                      stroke={isCardinal ? 'rgba(255,255,255,0.36)' : 'rgba(255,255,255,0.2)'}
+                      strokeWidth={isCardinal ? 2 : 1.15}
+                      strokeLinecap="round"
                     />
                   );
                 })}
 
-                {/* Heavy Chamfered Titanium Stator Casing */}
+                {/* Outer Hairline Framing Ring */}
                 <circle
-                  cx="170"
-                  cy="170"
-                  r="154"
-                  fill="#0d1016"
-                  stroke="url(#fortuneHousingMetal)"
-                  strokeWidth="15"
-                />
-                {/* Outer specular rim highlight & recessed gold accent fillet */}
-                <circle
-                  cx="170"
-                  cy="170"
-                  r="161"
+                  cx="150"
+                  cy="150"
+                  r="131"
                   fill="none"
-                  stroke="rgba(255,255,255,0.22)"
+                  stroke="rgba(255,255,255,0.09)"
                   strokeWidth="1"
                 />
+
+                {/* Stationary Dark Charcoal Circular Track */}
                 <circle
-                  cx="170"
-                  cy="170"
-                  r="146.5"
-                  fill="none"
-                  stroke="url(#fortuneGoldTrim)"
-                  strokeWidth="1.6"
-                  strokeOpacity="0.65"
-                />
-                <circle
-                  cx="170"
-                  cy="170"
-                  r="143"
-                  fill="none"
-                  stroke="rgba(0,0,0,0.9)"
-                  strokeWidth="3"
+                  cx="150"
+                  cy="150"
+                  r={wheelArcRadius}
+                  fill="#171a20"
+                  stroke="#22262f"
+                  strokeWidth="32"
                 />
 
-                {/* 4 Heavy Bolted Cardinal Armor Clamps (12, 3, 6, 9 o'clock) */}
-                {[0, 90, 180, 270].map((deg) => (
-                  <g key={`clamp_${deg}`} transform={`rotate(${deg} 170 170)`}>
-                    <rect
-                      x="157"
-                      y="6"
-                      width="26"
-                      height="18"
-                      rx="3"
-                      fill="url(#fortuneHousingMetal)"
-                      stroke="rgba(255,255,255,0.24)"
-                      strokeWidth="0.9"
+                {/* Stationary Bottom-Centered Glowing Orange/Amber Winning Arc */}
+                {displayChance > 0 && (
+                  <g
+                    data-testid="upgrade-win-arc"
+                    data-chance={displayChance.toFixed(2)}
+                    style={{
+                      transform: `rotate(${arcStartRotate}deg)`,
+                      transformOrigin: '150px 150px',
+                      transition: isSpinning
+                        ? 'none'
+                        : 'transform 420ms cubic-bezier(0.22, 1, 0.36, 1)',
+                    }}
+                  >
+                    {/* Soft Warm Ambient Bloom */}
+                    <circle
+                      cx="150"
+                      cy="150"
+                      r={wheelArcRadius}
+                      fill="none"
+                      stroke="#ea580c"
+                      strokeWidth="36"
+                      strokeOpacity="0.28"
+                      strokeDasharray={`${amberStroke} ${circumference}`}
+                      style={{
+                        transition: 'stroke-dasharray 420ms cubic-bezier(0.22, 1, 0.36, 1)',
+                      }}
                     />
-                    <circle cx="163" cy="15" r="2.2" fill="#0f172a" stroke="#94a3b8" strokeWidth="0.8" />
-                    <circle cx="177" cy="15" r="2.2" fill="#0f172a" stroke="#94a3b8" strokeWidth="0.8" />
+                    {/* Main Glowing Amber-Orange Track Arc */}
+                    <circle
+                      cx="150"
+                      cy="150"
+                      r={wheelArcRadius}
+                      fill="none"
+                      stroke="url(#amberWinArcGrad)"
+                      strokeWidth="29"
+                      strokeDasharray={`${amberStroke} ${circumference}`}
+                      filter="url(#amberArcGlow)"
+                      style={{
+                        transition: 'stroke-dasharray 420ms cubic-bezier(0.22, 1, 0.36, 1)',
+                      }}
+                    />
+                    {/* Crisp Outer Amber Edge Highlight */}
+                    <circle
+                      cx="150"
+                      cy="150"
+                      r={120.5}
+                      fill="none"
+                      stroke="#fbbf24"
+                      strokeWidth="2"
+                      strokeOpacity="0.72"
+                      strokeDasharray={`${(displayChance / 100) * (2 * Math.PI * 120.5)} ${2 * Math.PI * 120.5}`}
+                      style={{
+                        transition: 'stroke-dasharray 420ms cubic-bezier(0.22, 1, 0.36, 1)',
+                      }}
+                    />
                   </g>
-                ))}
+                )}
 
-                {/* 36 Stadium LED Bulb Housings (Recessed Collar + Glowing Core) */}
-                {Array.from({ length: 36 }).map((_, idx) => {
-                  const angle = (idx / 36) * Math.PI * 2 - Math.PI / 2;
-                  const lx = 170 + Math.cos(angle) * 154;
-                  const ly = 170 + Math.sin(angle) * 154;
-                  const isLit = isSpinning
-                    ? idx === activeLedIdx ||
-                      (idx + 12) % 36 === activeLedIdx ||
-                      (idx + 24) % 36 === activeLedIdx ||
-                      (idx + 1) % 36 === activeLedIdx
-                    : upgradeResult?.won
-                    ? true
-                    : upgradeResult && !upgradeResult.won
-                    ? idx % 2 === 0
-                    : idx % 3 === 0;
-                  const ledColor = upgradeResult?.won
-                    ? '#34d399'
-                    : upgradeResult && !upgradeResult.won
-                    ? '#ef4444'
-                    : isLit
-                    ? idx % 6 === 0
-                      ? '#34d399'
-                      : '#fbbf24'
-                    : '#1e293b';
+                {/* Stationary Percentage Labels Inside Track (100% Top, 50% Left/Right, 0% Bottom) */}
+                <text
+                  x="150"
+                  y="39"
+                  textAnchor="middle"
+                  dominantBaseline="middle"
+                  fill="rgba(226,232,240,0.65)"
+                  fontSize="8.5"
+                  fontWeight="700"
+                  fontFamily="JetBrains Mono, monospace"
+                >
+                  100%
+                </text>
+                <text
+                  x="39"
+                  y="150"
+                  textAnchor="middle"
+                  dominantBaseline="middle"
+                  fill="rgba(226,232,240,0.65)"
+                  fontSize="8.5"
+                  fontWeight="700"
+                  fontFamily="JetBrains Mono, monospace"
+                >
+                  50%
+                </text>
+                <text
+                  x="261"
+                  y="150"
+                  textAnchor="middle"
+                  dominantBaseline="middle"
+                  fill="rgba(226,232,240,0.65)"
+                  fontSize="8.5"
+                  fontWeight="700"
+                  fontFamily="JetBrains Mono, monospace"
+                >
+                  50%
+                </text>
+                <text
+                  x="150"
+                  y="261"
+                  textAnchor="middle"
+                  dominantBaseline="middle"
+                  fill="rgba(254,215,170,0.75)"
+                  fontSize="8.5"
+                  fontWeight="700"
+                  fontFamily="JetBrains Mono, monospace"
+                >
+                  0%
+                </text>
+
+                {/* Inner Dark Hub Circle */}
+                <circle
+                  cx="150"
+                  cy="150"
+                  r="88"
+                  fill="url(#hubCoreGrad)"
+                  stroke={
+                    upgradeResult?.won
+                      ? 'rgba(52,211,153,0.75)'
+                      : upgradeResult && !upgradeResult.won
+                      ? 'rgba(239,68,68,0.65)'
+                      : 'rgba(255,255,255,0.12)'
+                  }
+                  strokeWidth="2"
+                />
+
+                {/* 72 Fine Micro-Compass Ticks Inside Hub Perimeter */}
+                {Array.from({ length: 72 }).map((_, idx) => {
+                  const angle = (idx / 72) * Math.PI * 2 - Math.PI / 2;
+                  const inner = idx % 6 === 0 ? 74 : 77;
+                  const outer = 81;
                   return (
-                    <g key={`led_${idx}`}>
-                      <circle cx={lx} cy={ly} r="4.1" fill="#080a0f" stroke="rgba(255,255,255,0.14)" strokeWidth="0.6" />
-                      <circle
-                        cx={lx}
-                        cy={ly}
-                        r={isLit ? 2.5 : 1.7}
-                        fill={ledColor}
-                        opacity={isLit ? 0.96 : 0.45}
-                      />
-                    </g>
+                    <line
+                      key={`hub_tick_${idx}`}
+                      x1={150 + Math.cos(angle) * inner}
+                      y1={150 + Math.sin(angle) * inner}
+                      x2={150 + Math.cos(angle) * outer}
+                      y2={150 + Math.sin(angle) * outer}
+                      stroke="rgba(255,255,255,0.14)"
+                      strokeWidth={idx % 6 === 0 ? 1.2 : 0.75}
+                    />
                   );
                 })}
+
+                {/* Glowing Orange Hexagonal BROWNBEAR Bear Emblem Watermark Behind Text */}
+                <g opacity="0.48" transform="translate(150 150)">
+                  <polygon
+                    points="0,-58 50,-29 50,29 0,58 -50,29 -50,-29"
+                    fill="none"
+                    stroke="#d97706"
+                    strokeWidth="2.5"
+                  />
+                  <polygon
+                    points="0,-49 42,-24.5 42,24.5 0,49 -42,24.5 -42,-24.5"
+                    fill="rgba(217,119,6,0.14)"
+                    stroke="#f59e0b"
+                    strokeWidth="1.2"
+                    strokeOpacity="0.65"
+                  />
+                  <path
+                    d="M-24,-10 L-16,-24 L-5,-15 L5,-15 L16,-24 L24,-10 L20,16 L0,28 L-20,16 Z"
+                    fill="none"
+                    stroke="#ea580c"
+                    strokeWidth="2.6"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d="M-12,-3 L-6,-6 L-4,0 Z M12,-3 L6,-6 L4,0 Z M-6,12 L0,16 L6,12"
+                    fill="#ea580c"
+                    stroke="#f59e0b"
+                    strokeWidth="1"
+                  />
+                </g>
               </svg>
 
-              {/* Rotating Physical 4K Fortune Turbine Wheel (60fps rAF rotation) */}
-              <div
-                data-testid="upgrade-needle"
-                data-deg={needleDeg}
-                data-landed-deg={lastLandedDeg}
-                className="w-[248px] h-[248px] sm:w-[288px] sm:h-[288px] rounded-full will-change-transform"
-                style={{
-                  transform: `rotate(${needleDeg}deg)`,
-                }}
-              >
-                <svg viewBox="0 0 300 300" className="w-full h-full">
-                  <defs>
-                    <radialGradient id="dialInnerBg" cx="50%" cy="38%" r="65%">
-                      <stop
-                        offset="0%"
-                        stopColor={
-                          upgradeResult?.won
-                            ? '#194a36'
-                            : upgradeResult && !upgradeResult.won
-                            ? '#441d27'
-                            : '#2b3242'
-                        }
-                      />
-                      <stop offset="100%" stopColor="#0f131a" />
-                    </radialGradient>
-                    <linearGradient id="sectorSteel" x1="0%" y1="0%" x2="100%" y2="100%">
-                      <stop offset="0%" stopColor="rgba(148,163,184,0.16)" />
-                      <stop offset="50%" stopColor="rgba(51,65,85,0.12)" />
-                      <stop offset="100%" stopColor="rgba(15,23,42,0.22)" />
-                    </linearGradient>
-                    <linearGradient id="sectorCarbon" x1="0%" y1="100%" x2="100%" y2="0%">
-                      <stop offset="0%" stopColor="rgba(9,12,18,0.62)" />
-                      <stop offset="100%" stopColor="rgba(24,29,39,0.42)" />
-                    </linearGradient>
-                    <linearGradient id="dialBezelMetal" x1="0%" y1="0%" x2="100%" y2="100%">
-                      <stop offset="0%" stopColor="#64748b" />
-                      <stop offset="45%" stopColor="#1f2530" />
-                      <stop offset="100%" stopColor="#475569" />
-                    </linearGradient>
-                    <linearGradient id="liquidArcGrad" x1="0%" y1="100%" x2="100%" y2="0%">
-                      <stop offset="0%" stopColor="#059669" />
-                      <stop offset="48%" stopColor="#34d399" />
-                      <stop offset="100%" stopColor="#6ee7b7" />
-                    </linearGradient>
-                    <radialGradient id="winWedgeFill" cx="50%" cy="50%" r="55%">
-                      <stop offset="0%" stopColor="rgba(16,185,129,0.14)" />
-                      <stop offset="58%" stopColor="rgba(52,211,153,0.34)" />
-                      <stop offset="100%" stopColor="rgba(5,150,105,0.58)" />
-                    </radialGradient>
-                    <filter id="arcGlow" x="-25%" y="-25%" width="150%" height="150%">
-                      <feDropShadow
-                        dx="0"
-                        dy="0"
-                        stdDeviation="5.5"
-                        floodColor="#34d399"
-                        floodOpacity="0.92"
-                      />
-                    </filter>
-                    <filter id="liquidBlur" x="-30%" y="-30%" width="160%" height="160%">
-                      <feGaussianBlur stdDeviation="6.5" />
-                    </filter>
-                  </defs>
-
-                  {/* Wheel Base Metallic Disc */}
-                  <circle cx="150" cy="150" r="134" fill="url(#dialInnerBg)" />
-
-                  {/* 24 Brushed Titanium & Carbon Radial Turbine Segments + Gold Milled Ribs */}
-                  {Array.from({ length: 24 }).map((_, i) => {
-                    const a1 = (i / 24) * Math.PI * 2 - Math.PI / 2;
-                    const a2 = ((i + 1) / 24) * Math.PI * 2 - Math.PI / 2;
-                    const r = 119;
-                    const x1 = 150 + Math.cos(a1) * r;
-                    const y1 = 150 + Math.sin(a1) * r;
-                    const x2 = 150 + Math.cos(a2) * r;
-                    const y2 = 150 + Math.sin(a2) * r;
-                    return (
-                      <path
-                        key={`sec_${i}`}
-                        d={`M 150 150 L ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 0 1 ${x2.toFixed(2)} ${y2.toFixed(2)} Z`}
-                        fill={i % 2 === 0 ? 'url(#sectorSteel)' : 'url(#sectorCarbon)'}
-                        stroke={i % 3 === 0 ? 'rgba(251,191,36,0.28)' : 'rgba(255,255,255,0.08)'}
-                        strokeWidth={i % 3 === 0 ? '1' : '0.65'}
-                      />
-                    );
-                  })}
-
-                  {/* Outer Wheel Rim Track + Gold Calibration Rail */}
-                  <circle
-                    cx="150"
-                    cy="150"
-                    r={wheelArcRadius}
-                    fill="none"
-                    stroke="url(#dialBezelMetal)"
-                    strokeWidth="17"
-                  />
-                  <circle
-                    cx="150"
-                    cy="150"
-                    r="102"
-                    fill="none"
-                    stroke="rgba(251,191,36,0.22)"
-                    strokeWidth="1"
-                    strokeDasharray="6 4"
-                  />
-
-                  {/* Standby Calibration Arcs when awaiting selection (never affects upgrade-win-arc testid) */}
-                  {displayChance <= 0 && (
-                    <g opacity="0.82">
-                      <circle
-                        cx="150"
-                        cy="150"
-                        r={wheelArcRadius}
-                        fill="none"
-                        stroke="#34d399"
-                        strokeWidth="7"
-                        strokeOpacity="0.48"
-                        strokeDasharray="95 610"
-                        strokeLinecap="round"
-                        transform="rotate(42 150 150)"
-                      />
-                      <circle
-                        cx="150"
-                        cy="150"
-                        r={wheelArcRadius}
-                        fill="none"
-                        stroke="#fbbf24"
-                        strokeWidth="5"
-                        strokeOpacity="0.42"
-                        strokeDasharray="72 633"
-                        strokeLinecap="round"
-                        transform="rotate(222 150 150)"
-                      />
-                    </g>
-                  )}
-
-                  {/* Active Spinning Emerald Plasma Winning Wedge + Laser Edges */}
-                  {displayChance > 0 && (
-                    <g
-                      data-testid="upgrade-win-arc"
-                      data-chance={displayChance.toFixed(2)}
-                      style={{
-                        transform: `rotate(${liquidStartRotate}deg)`,
-                        transformOrigin: '150px 150px',
-                        transition: isSpinning
-                          ? 'none'
-                          : 'transform 460ms cubic-bezier(0.22, 1, 0.36, 1)',
-                      }}
-                    >
-                      {/* Conical Emerald Plasma Wedge inside the Wheel */}
-                      <path
-                        d={wedgePathD}
-                        fill="url(#winWedgeFill)"
-                        stroke="#6ee7b7"
-                        strokeWidth="1.6"
-                      />
-                      {/* Glowing Edge Boundary Laser Rays */}
-                      <line
-                        x1="150"
-                        y1="150"
-                        x2={150 + wheelArcRadius}
-                        y2="150"
-                        stroke="#a7f3d0"
-                        strokeWidth="1.5"
-                        strokeOpacity="0.82"
-                      />
-                      <line
-                        x1="150"
-                        y1="150"
-                        x2={wedgeX2}
-                        y2={wedgeY2}
-                        stroke="#a7f3d0"
-                        strokeWidth="1.5"
-                        strokeOpacity="0.82"
-                      />
-                      {/* Outer Emerald Plasma Bloom */}
-                      <circle
-                        cx="150"
-                        cy="150"
-                        r={wheelArcRadius}
-                        fill="none"
-                        stroke="#34d399"
-                        strokeWidth="22"
-                        strokeOpacity="0.35"
-                        strokeDasharray={`${greenStroke} ${circumference}`}
-                        strokeLinecap="round"
-                        filter="url(#liquidBlur)"
-                        style={{
-                          transition: 'stroke-dasharray 460ms cubic-bezier(0.22, 1, 0.36, 1)',
-                        }}
-                      />
-                      {/* Main Vivid Emerald Neon Track */}
-                      <circle
-                        cx="150"
-                        cy="150"
-                        r={wheelArcRadius}
-                        fill="none"
-                        stroke="url(#liquidArcGrad)"
-                        strokeWidth="14"
-                        strokeDasharray={`${greenStroke} ${circumference}`}
-                        strokeLinecap="round"
-                        filter="url(#arcGlow)"
-                        style={{
-                          transition: 'stroke-dasharray 460ms cubic-bezier(0.22, 1, 0.36, 1)',
-                        }}
-                      />
-                      {/* White-hot Plasma Core Filament */}
-                      <circle
-                        cx="150"
-                        cy="150"
-                        r={wheelArcRadius}
-                        fill="none"
-                        stroke="#d1fae5"
-                        strokeWidth="3.4"
-                        strokeOpacity="0.88"
-                        strokeDasharray={`${greenStroke} ${circumference}`}
-                        strokeLinecap="round"
-                        style={{
-                          transition: 'stroke-dasharray 460ms cubic-bezier(0.22, 1, 0.36, 1)',
-                        }}
-                      />
-                    </g>
-                  )}
-
-                  {/* Fine 72 Precision Vernier Ticks */}
-                  {Array.from({ length: 72 }).map((_, idx) => {
-                    const angle = (idx / 72) * Math.PI * 2 - Math.PI / 2;
-                    const inner = idx % 6 === 0 ? 120 : 124;
-                    const outer = 129;
-                    return (
-                      <line
-                        key={`tick_${idx}`}
-                        x1={150 + Math.cos(angle) * inner}
-                        y1={150 + Math.sin(angle) * inner}
-                        x2={150 + Math.cos(angle) * outer}
-                        y2={150 + Math.sin(angle) * outer}
-                        stroke={
-                          idx % 6 === 0
-                            ? 'rgba(253,230,138,0.68)'
-                            : 'rgba(255,255,255,0.22)'
-                        }
-                        strokeWidth={idx % 6 === 0 ? 1.6 : 0.9}
-                      />
-                    );
-                  })}
-
-                  {/* 36 Machined Metallic Pegs (Gold & Brushed Chrome) that Strike the Top Flapper */}
-                  {Array.from({ length: 36 }).map((_, idx) => {
-                    const angle = (idx / 36) * Math.PI * 2 - Math.PI / 2;
-                    const px = 150 + Math.cos(angle) * 124.5;
-                    const py = 150 + Math.sin(angle) * 124.5;
-                    return (
-                      <g key={`peg_${idx}`}>
-                        <circle cx={px} cy={py} r="3.4" fill="#07090d" stroke="rgba(255,255,255,0.16)" strokeWidth="0.5" />
-                        <circle
-                          cx={px}
-                          cy={py}
-                          r="2.2"
-                          fill={idx % 3 === 0 ? '#fbbf24' : '#e2e8f0'}
-                        />
-                        <circle cx={px - 0.5} cy={py - 0.5} r="0.7" fill="#ffffff" opacity="0.8" />
-                      </g>
-                    );
-                  })}
-
-                  {/* Wheel Degree Orientation Markers */}
-                  <text
-                    x="150"
-                    y="48"
-                    textAnchor="middle"
-                    dominantBaseline="middle"
-                    fill="rgba(253,230,138,0.75)"
-                    fontSize="8.5"
-                    fontWeight="700"
-                    fontFamily="JetBrains Mono, monospace"
-                  >
-                    0%
-                  </text>
-                  <text
-                    x="48"
-                    y="150"
-                    textAnchor="middle"
-                    dominantBaseline="middle"
-                    fill="rgba(226,232,240,0.68)"
-                    fontSize="8.5"
-                    fontWeight="700"
-                    fontFamily="JetBrains Mono, monospace"
-                  >
-                    50%
-                  </text>
-                  <text
-                    x="252"
-                    y="150"
-                    textAnchor="middle"
-                    dominantBaseline="middle"
-                    fill="rgba(226,232,240,0.68)"
-                    fontSize="8.5"
-                    fontWeight="700"
-                    fontFamily="JetBrains Mono, monospace"
-                  >
-                    50%
-                  </text>
-                </svg>
-              </div>
-
-              {/* Counter-Rotating Inner Gyroscopic Vernier Gear Ring */}
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute w-[158px] h-[158px] sm:w-[172px] sm:h-[172px] rounded-full z-15 will-change-transform"
-                style={{
-                  transform: `rotate(${-needleDeg * 0.42}deg)`,
-                }}
-              >
-                <svg viewBox="0 0 180 180" className="w-full h-full">
-                  <circle
-                    cx="90"
-                    cy="90"
-                    r="84"
-                    fill="none"
-                    stroke="rgba(251,191,36,0.35)"
-                    strokeWidth="2"
-                    strokeDasharray="10 6 3 6"
-                  />
-                  {Array.from({ length: 24 }).map((_, idx) => {
-                    const angle = (idx / 24) * Math.PI * 2;
-                    return (
-                      <line
-                        key={`gyro_${idx}`}
-                        x1={90 + Math.cos(angle) * 77}
-                        y1={90 + Math.sin(angle) * 77}
-                        x2={90 + Math.cos(angle) * 82}
-                        y2={90 + Math.sin(angle) * 82}
-                        stroke={idx % 2 === 0 ? 'rgba(52,211,153,0.55)' : 'rgba(255,255,255,0.28)'}
-                        strokeWidth="1.4"
-                      />
-                    );
-                  })}
-                </svg>
-              </div>
-
-              {/* Fixed Top 12-O'Clock Spring-Loaded Gold/Ruby Flapper + Laser Sightline */}
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute -top-3.5 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center"
-              >
-                {/* Vertical amber target laser hair terminating cleanly at the rim pegs */}
-                <div className="absolute top-10 w-[1.5px] h-7 bg-gradient-to-b from-[#fbbf24] via-[#fde047]/65 to-transparent" />
-                <div className="w-8 h-3.5 rounded-t-[4px] bg-gradient-to-b from-[#94a3b8] via-[#334155] to-[#0f172a] border border-white/30 shadow-[0_6px_14px_rgba(0,0,0,0.85)] flex items-center justify-around px-1">
-                  <span className="w-1 h-1 rounded-full bg-amber-300" />
-                  <span className="w-1 h-1 rounded-full bg-amber-300" />
-                </div>
-                <svg
-                  viewBox="0 0 32 48"
-                  className="w-8 h-12 -mt-1 origin-[16px_7px] drop-shadow-[0_8px_16px_rgba(245,158,11,0.9)]"
-                  style={{ transform: `rotate(${flapperTilt}deg)` }}
-                >
-                  <circle cx="16" cy="8" r="6" fill="#92400e" stroke="#fde68a" strokeWidth="1.6" />
-                  <circle cx="16" cy="8" r="2.2" fill="#fef08a" />
-                  <polygon points="16,46 26,13 16,6 6,13" fill="#d97706" />
-                  <polygon points="16,46 16,6 26,13" fill="#fde047" opacity="0.92" />
-                  <polygon points="16,46 12,15 16,11 20,15" fill="#ffffff" opacity="0.28" />
-                </svg>
-              </div>
-
-              {/* Stationary Center 3D Sapphire-Glass Dome HUD Hub */}
-              <div
-                className="pointer-events-none absolute w-[134px] h-[134px] sm:w-[144px] sm:h-[144px] rounded-full flex flex-col items-center justify-center text-center px-3 z-20 overflow-hidden"
-                style={{
-                  background:
-                    upgradeResult?.won
-                      ? 'radial-gradient(circle at 50% 30%, #1f5c43 0%, #0e1718 78%)'
-                      : upgradeResult && !upgradeResult.won
-                      ? 'radial-gradient(circle at 50% 30%, #52202c 0%, #13141a 78%)'
-                      : 'radial-gradient(circle at 50% 26%, #313b4d 0%, #10141c 82%)',
-                  border: upgradeResult?.won
-                    ? '2.5px solid rgba(52,211,153,0.85)'
-                    : upgradeResult && !upgradeResult.won
-                    ? '2.5px solid rgba(239,68,68,0.75)'
-                    : isSpinning
-                    ? '2.5px solid rgba(251,191,36,0.65)'
-                    : '2.5px solid rgba(255,255,255,0.22)',
-                  boxShadow:
-                    '0 18px 38px rgba(0,0,0,0.92), inset 0 3px 12px rgba(255,255,255,0.18), inset 0 -10px 20px rgba(0,0,0,0.75)',
-                }}
-              >
-                {/* 3D Sapphire Dome Upper Crescent Specular Reflection */}
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute -top-6 inset-x-3 h-16 rounded-full opacity-35"
-                  style={{
-                    background:
-                      'linear-gradient(180deg, rgba(255,255,255,0.45) 0%, rgba(255,255,255,0) 100%)',
-                  }}
-                />
-                <ChevronsUp
-                  aria-hidden="true"
-                  className={`w-11 h-11 absolute opacity-10 ${
-                    upgradeResult?.won ? 'text-[#34d399]' : 'text-white'
-                  }`}
-                />
+              {/* Center Typography Overlay */}
+              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-6">
                 <span
-                  className={`text-[10px] font-bold uppercase tracking-wider leading-tight relative z-10 ${
+                  data-testid="upgrade-chance"
+                  className="font-mono-num text-[32px] sm:text-[36px] font-extrabold tracking-tight text-white tabular-nums leading-none drop-shadow-[0_3px_14px_rgba(0,0,0,0.95)]"
+                >
+                  {displayChance.toFixed(2)}%
+                </span>
+                <span
+                  className={`mt-1 text-xs font-semibold tracking-wide drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)] ${
                     upgradeResult?.won
-                      ? 'text-[#6ee7b7]'
+                      ? 'text-[#34d399]'
                       : upgradeResult && !upgradeResult.won
                       ? 'text-red-300'
-                      : 'text-slate-300'
+                      : 'text-slate-200'
                   }`}
                 >
                   {upgradeResult?.won
@@ -1199,38 +919,71 @@ export function UpgraderView({
                     ? getChanceSubtitle(displayChance)
                     : 'Войдите'}
                 </span>
-                <span
-                  data-testid="upgrade-chance"
-                  className="font-mono-num text-[28px] sm:text-[30px] font-extrabold tracking-tight text-white tabular-nums leading-none mt-1 relative z-10 drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]"
-                >
-                  {displayChance.toFixed(2)}%
-                </span>
                 {activeMultDisplay && (
-                  <span className="mt-1.5 px-2 py-0.5 rounded-[2px] bg-amber-400/15 border border-amber-300/35 font-mono-num text-[10px] font-bold text-[#fde047] relative z-10">
+                  <span className="mt-1 px-2 py-0.5 rounded-[2px] bg-amber-500/20 border border-amber-400/35 font-mono-num text-[10px] font-bold text-[#fde047]">
                     ×{activeMultDisplay}
                   </span>
                 )}
               </div>
+
+              {/* ROTATING GLOWING AMBER CHEVRON POINTER (60fps Clockwise Around Stationary Wheel) */}
+              <div
+                data-testid="upgrade-needle"
+                data-deg={needleDeg}
+                data-landed-deg={lastLandedDeg}
+                className="pointer-events-none absolute inset-0 z-30 will-change-transform"
+                style={{
+                  transform: `rotate(${needleDeg}deg)`,
+                }}
+              >
+                <svg viewBox="0 0 300 300" className="w-full h-full">
+                  <defs>
+                    <filter id="pointerGlow" x="-40%" y="-40%" width="180%" height="180%">
+                      <feDropShadow
+                        dx="0"
+                        dy="0"
+                        stdDeviation="3.5"
+                        floodColor="#f59e0b"
+                        floodOpacity="0.95"
+                      />
+                    </filter>
+                  </defs>
+                  {/* Split-Facet Amber Chevron Arrow at 0° (12 o'clock) Pointing Inward */}
+                  <g filter="url(#pointerGlow)">
+                    <polygon
+                      points="150,42 138,14 150,21"
+                      fill="#f59e0b"
+                      stroke="#fef08a"
+                      strokeWidth="0.9"
+                    />
+                    <polygon
+                      points="150,42 162,14 150,21"
+                      fill="#ea580c"
+                      stroke="#fed7aa"
+                      strokeWidth="0.9"
+                    />
+                    <polygon points="150,36 144,20 150,24" fill="#fde68a" opacity="0.7" />
+                  </g>
+                </svg>
+              </div>
             </div>
 
-            {/* Action Buttons Below Dial */}
+            {/* Bottom Rectangular "АПГРЕЙД" CTA Button */}
             {!isAuthenticated ? (
-              <div className="mt-2.5 flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={onRequireAuth}
-                  className="bb-btn-emerald bb-cta-shine bb-tactile px-6 py-2.5 rounded-[3px] text-white text-xs font-bold uppercase tracking-wider flex items-center gap-2 cursor-pointer"
-                >
-                  <Lock className="w-3.5 h-3.5" />
-                  <span>ВОЙТИ В АККАУНТ</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={onRequireAuth}
+                className="bb-tactile w-full py-3 rounded-[3px] bg-gradient-to-b from-[#343a46] to-[#262b34] hover:from-[#2ca36c] hover:to-[#228456] border border-white/12 text-white text-sm font-bold uppercase tracking-[0.16em] inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Lock className="w-4 h-4" />
+                <span>ВОЙТИ В АККАУНТ</span>
+              </button>
             ) : upgradeResult?.won ? (
-              <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2">
+              <div className="w-full grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={handleChainUpgrade}
-                  className="bb-btn-emerald bb-cta-shine bb-tactile px-4 py-2.5 rounded-[3px] text-white text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
+                  className="bb-btn-emerald bb-cta-shine bb-tactile py-3 rounded-[3px] text-white text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <ChevronsUp className="w-4 h-4" />
                   <span>УЛУЧШИТЬ СКИН</span>
@@ -1238,144 +991,140 @@ export function UpgraderView({
                 <button
                   type="button"
                   onClick={handleClaimUpgradeSkin}
-                  className="bb-tactile px-4 py-2.5 rounded-[3px] bg-gradient-to-b from-[#343a46] to-[#262b34] hover:from-[#3f4654] hover:to-[#2e343f] border border-white/12 text-slate-100 text-xs font-bold uppercase tracking-wider cursor-pointer"
+                  className="bb-tactile py-3 rounded-[3px] bg-gradient-to-b from-[#343a46] to-[#262b34] hover:from-[#3f4654] hover:to-[#2e343f] border border-white/12 text-slate-100 text-xs font-bold uppercase tracking-wider cursor-pointer"
                 >
                   ЗАБРАТЬ СКИН
                 </button>
               </div>
             ) : isSpinning ? (
-              <div className="mt-2.5 flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleSkipSpin}
-                  className="bb-btn-emerald bb-cta-shine bb-tactile px-8 py-2.5 rounded-[3px] text-white text-xs font-bold uppercase tracking-wider flex items-center gap-2 cursor-pointer"
-                >
-                  <FastForward className="w-4 h-4" />
-                  <span>ПРОПУСТИТЬ</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={handleSkipSpin}
+                className="bb-tactile w-full py-3 rounded-[3px] bg-gradient-to-b from-[#f59e0b] to-[#d97706] border border-[#fde68a]/50 text-slate-950 text-sm font-extrabold uppercase tracking-[0.14em] flex items-center justify-center gap-2 cursor-pointer shadow-[0_12px_28px_-8px_rgba(245,158,11,0.6)]"
+              >
+                <FastForward className="w-4 h-4" />
+                <span>ПРОПУСТИТЬ</span>
+              </button>
             ) : (
-              <div className="mt-2.5 flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleUpgrade}
-                  disabled={chancePct <= 0 || !selectedTarget}
-                  className="bb-btn-emerald bb-cta-shine bb-tactile px-8 py-2.5 rounded-[3px] disabled:opacity-45 text-white text-xs font-bold uppercase tracking-wider flex items-center gap-2 cursor-pointer"
-                >
-                  <ChevronsUp className="w-4 h-4" />
-                  <span>УЛУЧШИТЬ</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFastMode((v) => !v)}
-                  aria-label="Быстрый режим апгрейда"
-                  aria-pressed={fastMode}
-                  title={fastMode ? 'Быстрый режим (Молния): ВКЛ' : 'Быстрый режим (Молния): ВЫКЛ'}
-                  className={`bb-tactile w-10 h-[38px] rounded-[3px] border flex items-center justify-center cursor-pointer ${
-                    fastMode
-                      ? 'bg-gradient-to-b from-[#fbbf24] to-[#d97706] border-[#fde68a]/60 text-slate-950 shadow-[0_0_18px_rgba(245,158,11,0.55)]'
-                      : 'bg-gradient-to-b from-[#333843] to-[#262a33] border-white/[0.1] text-slate-300 hover:text-white hover:border-white/25'
-                  }`}
-                >
-                  <Zap className="w-4 h-4" />
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={handleUpgrade}
+                disabled={chancePct <= 0 || !selectedTarget}
+                className={`bb-tactile w-full py-3 rounded-[3px] border text-sm font-bold uppercase tracking-[0.18em] flex items-center justify-center gap-2 cursor-pointer ${
+                  chancePct > 0 && selectedTarget
+                    ? 'bg-gradient-to-b from-[#ea580c] to-[#c2410c] hover:from-[#f97316] hover:to-[#ea580c] border-[#fdba74]/45 text-white shadow-[0_14px_30px_-8px_rgba(234,88,12,0.58)]'
+                    : 'bg-[#2a2f39]/65 border-white/[0.1] text-slate-400 disabled:opacity-75 disabled:cursor-not-allowed'
+                }`}
+              >
+                <span>АПГРЕЙД</span>
+              </button>
             )}
           </div>
 
-          {/* Right Target Slot + Multipliers Directly Underneath (h-[234px] equal to left slot) */}
-          <div className="lg:mt-[38px]">
-            <div className="bb-slot-3d rounded-[4px] p-3.5 h-[234px] flex flex-col justify-between text-center relative overflow-hidden">
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-4 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/25 to-transparent"
-              />
-              {!isAuthenticated ? (
-                <div className="h-full flex flex-col items-center justify-center gap-2 text-xs text-slate-400">
-                  <WeaponSilhouette className="w-36 h-16" />
-                  <span className="font-bold text-slate-300 leading-tight">
-                    Авторизуйтесь для
-                    <br />
-                    выбора цели
-                  </span>
-                </div>
-              ) : shownTarget ? (
-                <>
-                  <div
-                    className="pointer-events-none absolute inset-0 opacity-35"
-                    style={{
-                      background: `radial-gradient(circle at 50% 45%, ${RARITY_META[shownTarget.rarity].color}66 0%, transparent 68%)`,
-                    }}
-                  />
-                  {/* Top Bar: Price + Clear X */}
-                  <div className="flex items-center justify-between relative z-10">
-                    <div className="font-mono-num text-xs font-bold text-slate-100 inline-flex items-center gap-1">
-                      <span>{shownTarget.basePrice.toLocaleString('ru-RU')}</span>
-                      <BearCoinIcon className="w-3.5 h-3.5" />
-                    </div>
-                    <button
-                      type="button"
-                      disabled={isSpinning}
-                      onClick={() => {
-                        setSelectedTargetId(null);
-                        setActiveMultiplier(null);
-                        setSpinSnapshot(null);
-                        setUpgradeResult(null);
-                        setNeedleDeg(IDLE_NEEDLE_DEG);
-                      }}
-                      aria-label="Убрать целевой скин"
-                      className="bb-tactile p-1 rounded-[3px] text-slate-400 hover:text-white hover:bg-white/10 disabled:opacity-30 cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+          {/* RIGHT COLUMN: Target Panel + Bottom Quick Presets Bar [✨, X2, X5, X10, 30%, 50%, 75%] */}
+          <div className="flex flex-col gap-2.5">
+            <div className="bb-upgrader-panel rounded-[3px] flex-1 min-h-[304px] flex flex-col overflow-hidden">
+              <div className="px-4 py-2.5 bg-[#1b1f26]/85 border-b border-white/[0.07] text-xs font-semibold text-slate-300">
+                Выберите предмет для апгрейда
+              </div>
 
-                  {/* Center Artwork + Name */}
-                  <div className="flex flex-col items-center justify-center relative z-10">
-                    <div className="w-40 h-24 mb-1">
-                      <WeaponArtwork
-                        imageUrl={shownTarget.imageUrl}
-                        weapon={shownTarget.weapon}
-                        skinName={shownTarget.skinName}
-                        category={shownTarget.category}
-                        rarity={shownTarget.rarity}
-                        accentColor={shownTarget.accentColor}
-                        secondaryColor={shownTarget.secondaryColor}
-                      />
-                    </div>
-                    <div className="text-[11px] text-[#9aa1ad] leading-tight">
-                      {shownTarget.weapon}
-                    </div>
-                    <div className="text-xs font-bold text-white truncate max-w-full">
-                      {shownTarget.skinName}
-                    </div>
-                  </div>
-
-                  {/* Bottom Bar: Итого + Target Price */}
-                  <div className="flex items-center justify-between pt-2 border-t border-white/[0.06] relative z-10 text-xs">
-                    <span className="text-slate-400 font-medium">Итого</span>
-                    <span className="font-mono-num font-bold text-[#34d399] inline-flex items-center gap-1">
-                      <span>{shownTarget.basePrice.toLocaleString('ru-RU')}</span>
-                      <BearCoinIcon className="w-3.5 h-3.5" />
+              <div className="bb-plus-mesh flex-1 p-4 flex flex-col justify-between relative">
+                {!isAuthenticated ? (
+                  <div className="flex-1 flex flex-col items-center justify-center text-center">
+                    <span className="text-xs font-medium text-slate-400">
+                      Выберите предмет из списка ниже
                     </span>
                   </div>
-                </>
-              ) : (
-                <div className="h-full flex flex-col items-center justify-center gap-2 text-xs text-slate-400">
-                  <WeaponSilhouette className="w-36 h-16" />
-                  <span className="font-bold text-slate-200 leading-tight">
-                    Выберите скин
-                    <br />
-                    для улучшения
-                  </span>
-                </div>
-              )}
+                ) : shownTarget ? (
+                  <>
+                    <div
+                      className="pointer-events-none absolute inset-0 opacity-30"
+                      style={{
+                        background: `radial-gradient(circle at 50% 48%, ${RARITY_META[shownTarget.rarity].color}66 0%, transparent 66%)`,
+                      }}
+                    />
+                    <div className="flex items-center justify-between relative z-10">
+                      <div className="font-mono-num text-xs font-bold text-white inline-flex items-center gap-1">
+                        <span>{shownTarget.basePrice.toLocaleString('ru-RU')}</span>
+                        <BearCoinIcon className="w-3.5 h-3.5" />
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isSpinning}
+                        onClick={() => {
+                          setSelectedTargetId(null);
+                          setActiveMultiplier(null);
+                          setActiveChancePreset(null);
+                          setSpinSnapshot(null);
+                          setUpgradeResult(null);
+                          setNeedleDeg(IDLE_NEEDLE_DEG);
+                        }}
+                        aria-label="Убрать целевой скин"
+                        className="p-1 rounded-[2px] text-slate-400 hover:text-white hover:bg-white/10 disabled:opacity-30 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="flex flex-col items-center justify-center text-center relative z-10 my-auto">
+                      <div className="w-44 h-28 mb-2">
+                        <WeaponArtwork
+                          imageUrl={shownTarget.imageUrl}
+                          weapon={shownTarget.weapon}
+                          skinName={shownTarget.skinName}
+                          category={shownTarget.category}
+                          rarity={shownTarget.rarity}
+                          accentColor={shownTarget.accentColor}
+                          secondaryColor={shownTarget.secondaryColor}
+                        />
+                      </div>
+                      <div className="text-[11px] text-slate-300/80 leading-tight">
+                        {shownTarget.weapon}
+                      </div>
+                      <div className="text-sm font-bold text-white truncate max-w-full mt-0.5">
+                        {shownTarget.skinName}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-2 border-t border-white/[0.06] relative z-10 text-xs">
+                      <span className="text-slate-400">Итого</span>
+                      <span className="font-mono-num font-bold text-[#34d399] inline-flex items-center gap-1">
+                        <span>{shownTarget.basePrice.toLocaleString('ru-RU')}</span>
+                        <BearCoinIcon className="w-3.5 h-3.5" />
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex-1 flex flex-col items-center justify-center text-center">
+                    <span className="text-xs font-medium text-slate-400">
+                      Выберите предмет из списка ниже
+                    </span>
+                  </div>
+                )}
+              </div>
             </div>
 
-            <div className="mt-2.5 grid grid-cols-6 gap-1.5">
-              {MULTIPLIERS.map((m) => (
+            {/* Bottom Attached Bar: [✨, X2, X5, X10, 30%, 50%, 75%] */}
+            <div className="bb-upgrader-panel rounded-[3px] p-1 grid grid-cols-7 gap-1">
+              <button
+                type="button"
+                disabled={!isAuthenticated || isSpinning || inputValue <= 0}
+                onClick={() => {
+                  setSpinSnapshot(null);
+                  setUpgradeResult(null);
+                  setNeedleDeg(IDLE_NEEDLE_DEG);
+                  pickMultiplier(2);
+                }}
+                aria-label="Автоподбор оптимального скина"
+                title="Автоподбор лучшей цели (x2)"
+                className="bb-tactile h-9 rounded-[2px] bg-gradient-to-b from-[#2ca36c] to-[#1f7d52] hover:brightness-110 border border-[#6ee7b7]/35 text-white flex items-center justify-center disabled:opacity-45 cursor-pointer shadow-[0_0_16px_rgba(44,163,108,0.45)]"
+              >
+                <Sparkles className="w-4 h-4" />
+              </button>
+
+              {[2, 5, 10].map((m) => (
                 <button
-                  key={m}
+                  key={`quick_m_${m}`}
                   type="button"
                   disabled={!isAuthenticated || isSpinning}
                   onClick={() => {
@@ -1384,13 +1133,34 @@ export function UpgraderView({
                     setNeedleDeg(IDLE_NEEDLE_DEG);
                     pickMultiplier(m);
                   }}
-                  className={`bb-tactile h-[38px] rounded-[3px] text-xs font-mono-num font-bold border disabled:opacity-45 cursor-pointer ${
+                  className={`bb-tactile h-9 rounded-[2px] text-xs font-mono-num font-bold border disabled:opacity-45 cursor-pointer ${
                     isAuthenticated && activeMultiplier === m && inputValue > 0
-                      ? 'bg-gradient-to-b from-[#2ca36c] to-[#218154] border-[#34d399]/75 text-white shadow-[0_0_16px_rgba(46,160,102,0.45)]'
-                      : 'bg-gradient-to-b from-[#303540] to-[#232730] border-white/[0.08] text-slate-200 hover:border-white/20 hover:text-white shadow-md'
+                      ? 'bg-[#363d49] border-[#f59e0b]/70 text-[#fbbf24]'
+                      : 'bg-[#262b34]/80 border-white/[0.06] text-slate-300 hover:text-white hover:bg-[#313744]'
                   }`}
                 >
                   X{m}
+                </button>
+              ))}
+
+              {CHANCE_PRESETS.map((pct) => (
+                <button
+                  key={`quick_pct_${pct}`}
+                  type="button"
+                  disabled={!isAuthenticated || isSpinning || inputValue <= 0}
+                  onClick={() => {
+                    setSpinSnapshot(null);
+                    setUpgradeResult(null);
+                    setNeedleDeg(IDLE_NEEDLE_DEG);
+                    pickChancePreset(pct);
+                  }}
+                  className={`bb-tactile h-9 rounded-[2px] text-xs font-mono-num font-bold border disabled:opacity-45 cursor-pointer ${
+                    isAuthenticated && activeChancePreset === pct && inputValue > 0
+                      ? 'bg-[#363d49] border-[#f59e0b]/70 text-[#fbbf24]'
+                      : 'bg-[#262b34]/80 border-white/[0.06] text-slate-300 hover:text-white hover:bg-[#313744]'
+                  }`}
+                >
+                  {pct}%
                 </button>
               ))}
             </div>

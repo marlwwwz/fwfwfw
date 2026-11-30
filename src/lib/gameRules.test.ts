@@ -4,6 +4,7 @@ import {
   calculateContractResult,
   calculateLevelInfo,
   calculateUpgradeChance,
+  computeArrowPointerTargetRotation,
   computeCaseReelProgress,
   computeDepositTotals,
   computeFortuneWheelTargetRotation,
@@ -112,6 +113,26 @@ test('computeFortuneWheelTargetRotation lands wheel sector accurately under top 
     assert.ok(Math.abs(pointAtTop - res.landedDeg) < 0.05);
     assert.equal(isDegInUpgradeWinZone(pointAtTop, chance), res.won);
     wheelDeg = nextDeg;
+  }
+});
+
+test('computeArrowPointerTargetRotation lands rotating arrow accurately at landedDeg on stationary wheel', () => {
+  let arrowDeg = 180; // Starts at 6 o'clock (0% bottom center)
+  for (const [chance, roll] of [
+    [15, 5],
+    [15, 70],
+    [50, 25],
+    [50, 82],
+    [75, 40],
+    [75, 92],
+  ] as const) {
+    const res = resolveUpgradeRoll(chance, roll);
+    const nextDeg = computeArrowPointerTargetRotation(arrowDeg, res.landedDeg, 6);
+    assert.ok(nextDeg - arrowDeg >= 2160, 'arrow must rotate forward at least 6 full turns');
+    const landedMod = ((nextDeg % 360) + 360) % 360;
+    assert.ok(Math.abs(landedMod - res.landedDeg) < 0.05);
+    assert.equal(isDegInUpgradeWinZone(landedMod, chance), res.won);
+    arrowDeg = nextDeg;
   }
 });
 
