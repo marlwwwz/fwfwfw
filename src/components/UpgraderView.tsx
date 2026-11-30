@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronsUp, FastForward, Lock, Search, Sparkles, Volume2, VolumeX, X, Zap } from 'lucide-react';
-import { motion } from 'motion/react';
 import type { InventoryItem, SkinDefinition } from '../types';
 import {
   calculateUpgradeChance,
@@ -90,8 +89,8 @@ export function UpgraderView({
     won: boolean;
     wonItem: InventoryItem | null;
     chancePct: number;
-    text: string;
   } | null>(null);
+  const [flashKey, setFlashKey] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const timersRef = useRef<number[]>([]);
@@ -249,8 +248,8 @@ export function UpgraderView({
         won: true,
         wonItem: res.wonItem,
         chancePct: res.chancePct,
-        text: `Успешный апгрейд! Получен ${res.wonItem.weapon} | ${res.wonItem.skinName} (${res.wonItem.price.toLocaleString('ru-RU')})`,
       });
+      setFlashKey((k) => k + 1);
       setSelectedSourceId(res.wonItem.instanceId);
     } else {
       triggerSound('upgrade_fail');
@@ -258,8 +257,8 @@ export function UpgraderView({
         won: false,
         wonItem: null,
         chancePct: res.chancePct,
-        text: 'Апгрейд не прошёл. Попробуйте другой скин или увеличьте шанс.',
       });
+      setFlashKey((k) => k + 1);
       if (leftTab === 'inventory') {
         setSelectedSourceId(null);
       }
@@ -643,7 +642,12 @@ export function UpgraderView({
             </div>
 
             {/* Stationary Wheel + Rotating Arrow Pointer */}
-            <div className="relative w-[290px] h-[290px] sm:w-[316px] sm:h-[316px] flex items-center justify-center select-none">
+            <div
+              data-testid="upgrade-wheel"
+              data-result={upgradeResult ? (upgradeResult.won ? 'win' : 'loss') : 'idle'}
+              data-flash-key={flashKey}
+              className="relative w-[290px] h-[290px] sm:w-[316px] sm:h-[316px] flex items-center justify-center select-none"
+            >
               <svg viewBox="0 0 300 300" className="w-full h-full">
                 <defs>
                   <linearGradient id="amberWinArcGrad" x1="0%" y1="100%" x2="100%" y2="0%">
@@ -662,9 +666,9 @@ export function UpgraderView({
                       offset="0%"
                       stopColor={
                         upgradeResult?.won
-                          ? '#163829'
+                          ? '#1e3f20'
                           : upgradeResult && !upgradeResult.won
-                          ? '#3a1a22'
+                          ? '#41181e'
                           : '#262b34'
                       }
                     />
@@ -837,9 +841,9 @@ export function UpgraderView({
                   fill="url(#hubCoreGrad)"
                   stroke={
                     upgradeResult?.won
-                      ? 'rgba(52,211,153,0.75)'
+                      ? 'rgba(132,204,22,0.85)'
                       : upgradeResult && !upgradeResult.won
-                      ? 'rgba(239,68,68,0.65)'
+                      ? 'rgba(239,68,68,0.78)'
                       : 'rgba(255,255,255,0.12)'
                   }
                   strokeWidth="2"
@@ -905,9 +909,9 @@ export function UpgraderView({
                 <span
                   className={`mt-1 text-xs font-semibold tracking-wide drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)] ${
                     upgradeResult?.won
-                      ? 'text-[#34d399]'
+                      ? 'text-[#a3e635]'
                       : upgradeResult && !upgradeResult.won
-                      ? 'text-red-300'
+                      ? 'text-red-400'
                       : 'text-slate-200'
                   }`}
                 >
@@ -925,6 +929,24 @@ export function UpgraderView({
                   </span>
                 )}
               </div>
+
+              {/* Post-Spin Lime/Red Sheen Sweep Masked Strictly Inside Wheel */}
+              {upgradeResult && (
+                <div
+                  key={`wheel_flash_${flashKey}`}
+                  data-testid="upgrade-wheel-flash"
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute inset-[6.5%] rounded-full overflow-hidden z-20 ${
+                    upgradeResult.won ? 'bb-wheel-ring-win' : 'bb-wheel-ring-loss'
+                  }`}
+                >
+                  <div
+                    className={`absolute inset-y-[-10%] w-[58%] ${
+                      upgradeResult.won ? 'bb-wheel-sheen-win' : 'bb-wheel-sheen-loss'
+                    }`}
+                  />
+                </div>
+              )}
 
               {/* ROTATING GLOWING AMBER CHEVRON POINTER (60fps Clockwise Around Stationary Wheel) */}
               <div
@@ -1167,21 +1189,6 @@ export function UpgraderView({
           </div>
         </div>
 
-        {upgradeResult && (
-          <motion.div
-            data-testid="upgrade-result-banner"
-            initial={{ opacity: 0, y: 8, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ duration: 0.22 }}
-            className={`mt-4 p-3.5 rounded-[4px] text-xs font-semibold text-center border relative z-10 shadow-lg ${
-              upgradeResult.won
-                ? 'bg-gradient-to-r from-[#173529]/90 via-[#1d4032]/90 to-[#173529]/90 border-[#34d399]/55 text-[#6ee7b7]'
-                : 'bg-gradient-to-r from-[#361b22]/90 via-[#421f28]/90 to-[#361b22]/90 border-red-500/45 text-red-200'
-            }`}
-          >
-            {upgradeResult.text}
-          </motion.div>
-        )}
         {errorMsg && (
           <div className="mt-4 p-3 rounded-[4px] bg-red-500/15 border border-red-500/40 text-xs text-red-200 text-center relative z-10">
             {errorMsg}
@@ -1456,6 +1463,7 @@ export function UpgraderView({
                       setUpgradeResult(null);
                       setNeedleDeg(IDLE_NEEDLE_DEG);
                       setActiveMultiplier(null);
+                      setActiveChancePreset(null);
                       setSelectedTargetId(skin.id);
                     }}
                     className={`group bb-tile-3d rounded-[3px] p-2.5 text-left cursor-pointer ${
