@@ -1,0 +1,469 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Oswald', sans-serif;
+    --font-sans: 'Manrope', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+    --bb-obsidian: #181a1f;
+    --bb-slate: #202329;
+    --bb-panel: rgba(31, 34, 41, 0.84);
+    --bb-border: rgba(255, 255, 255, 0.065);
+    --bb-emerald: #26935d;
+    --bb-emerald-hi: #30b071;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--bb-obsidian);
+    color: #f1f5f9;
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1, h2, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono-num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* =========================================================
+   BrownBear Tactical Obsidian & Glass Architecture (Custom CSS)
+   ========================================================= */
+
+/* Primary frosted graphite panel (matches SkinBro sharp obsidian glass) */
+.bb-glass-panel {
+  background: linear-gradient(
+    180deg,
+    rgba(39, 43, 51, 0.78) 0%,
+    rgba(27, 30, 36, 0.9) 100%
+  );
+  backdrop-filter: blur(20px) saturate(110%);
+  -webkit-backdrop-filter: blur(20px) saturate(110%);
+  border: 1px solid rgba(255, 255, 255, 0.068);
+  box-shadow:
+    0 22px 48px -18px rgba(0, 0, 0, 0.82),
+    inset 0 1px 0 rgba(255, 255, 255, 0.055);
+}
+
+/* Upgrader & Stage Spotlight Surface */
+.bb-arena-stage {
+  background:
+    radial-gradient(ellipse 66% 72% at 50% 42%, rgba(92, 102, 118, 0.24) 0%, rgba(33, 37, 45, 0.76) 54%, rgba(22, 25, 31, 0.94) 100%);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  box-shadow:
+    0 26px 60px -20px rgba(0, 0, 0, 0.9),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+/* Stepped Tactical HUD Bracket Crest (SKINBRO/BROWNBEAR top emblem) */
+.bb-hud-crest {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 36px 8px;
+  background: radial-gradient(ellipse at 50% 70%, rgba(255, 255, 255, 0.1) 0%, transparent 72%);
+}
+
+.bb-hud-crest::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.35) 18%, rgba(255, 255, 255, 0.55) 50%, rgba(255, 255, 255, 0.35) 82%, transparent 100%);
+}
+
+.bb-hud-crest::after {
+  content: '';
+  position: absolute;
+  left: 16%;
+  right: 16%;
+  bottom: -4px;
+  height: 4px;
+  border-left: 1px solid rgba(255, 255, 255, 0.32);
+  border-right: 1px solid rgba(255, 255, 255, 0.32);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.25);
+  pointer-events: none;
+}
+
+/* Recessed Item Slot Box */
+.bb-slot-recessed {
+  background:
+    radial-gradient(ellipse at 50% 45%, rgba(255, 255, 255, 0.03) 0%, rgba(18, 20, 25, 0.72) 78%);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 2px 16px rgba(0, 0, 0, 0.55);
+}
+
+/* Metallic Skin Card Surface */
+.bb-skin-tile {
+  background: linear-gradient(
+    180deg,
+    rgba(64, 70, 81, 0.42) 0%,
+    rgba(35, 38, 45, 0.92) 55%,
+    rgba(26, 29, 35, 0.98) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.065);
+  box-shadow:
+    0 6px 16px -6px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  transition: transform 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+}
+
+.bb-skin-tile:hover {
+  background: linear-gradient(
+    180deg,
+    rgba(80, 87, 100, 0.52) 0%,
+    rgba(43, 47, 56, 0.95) 55%,
+    rgba(32, 35, 42, 0.98) 100%
+  );
+  border-color: rgba(255, 255, 255, 0.15);
+  transform: translateY(-1px);
+}
+
+/* Live Feed Bright Slate Weapon Thumbnail (SkinBro signature contrast tile) */
+.bb-feed-thumb {
+  background: linear-gradient(145deg, #c7ccd4 0%, #8f96a2 52%, #59606b 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), inset 0 -6px 12px rgba(0, 0, 0, 0.28);
+}
+
+/* Emerald Tactical Action Button */
+.bb-btn-emerald {
+  background: linear-gradient(180deg, #2ca36c 0%, #228456 100%);
+  box-shadow:
+    0 8px 22px -6px rgba(38, 147, 93, 0.52),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  transition: filter 0.15s ease, transform 0.12s ease, box-shadow 0.15s ease;
+}
+
+.bb-btn-emerald:hover:not(:disabled) {
+  filter: brightness(1.08);
+  box-shadow:
+    0 10px 26px -4px rgba(48, 176, 113, 0.62),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.bb-btn-emerald:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+/* Home Banners */
+.bb-purple-banner {
+  background:
+    repeating-linear-gradient(
+      -52deg,
+      rgba(255, 255, 255, 0.045) 0px,
+      rgba(255, 255, 255, 0.045) 18px,
+      transparent 18px,
+      transparent 38px
+    ),
+    linear-gradient(105deg, #4b156b 0%, #651f8c 55%, #3d1258 100%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.bb-spectrum-banner {
+  background:
+    radial-gradient(circle at 14% 58%, rgba(94, 234, 212, 0.14), transparent 46%),
+    linear-gradient(105deg, rgba(22, 42, 46, 0.9) 0%, rgba(27, 50, 56, 0.92) 55%, rgba(24, 30, 36, 0.94) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.bb-card-surface {
+  background: linear-gradient(180deg, rgba(50, 55, 64, 0.9) 0%, rgba(33, 36, 43, 0.95) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.bb-card-surface:hover {
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+@keyframes bbShineSweep {
+  0% {
+    transform: translateX(-120%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(220%) skewX(-18deg);
+  }
+}
+
+.bb-cta-shine {
+  position: relative;
+  overflow: hidden;
+}
+
+.bb-cta-shine::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.26), transparent);
+  transform: translateX(-120%) skewX(-18deg);
+  pointer-events: none;
+}
+
+.bb-cta-shine:hover::after {
+  animation: bbShineSweep 0.65s ease-out;
+}
+
+/* Tactical Input Field */
+.bb-input {
+  background: rgba(22, 24, 29, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  color: #f8fafc;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.bb-input:focus {
+  outline: none;
+  border-color: rgba(48, 176, 113, 0.65);
+  background: rgba(26, 29, 36, 0.95);
+}
+
+/* Custom sleek dark scrollbar matching SkinBro / BrownBear */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: #17191e;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #353942;
+  border-radius: 2px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #4b505d;
+}
+
+/* =========================================================
+   Cinema Floating Roulette, Radar HUD & 4K Win Reveal CSS
+   ========================================================= */
+.bb-roulette-mask {
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 16%, #000 84%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 16%, #000 84%, transparent 100%);
+}
+
+.bb-mini-strip-mask {
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 22%, #000 78%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 22%, #000 78%, transparent 100%);
+}
+
+.bb-cinema-card {
+  background: radial-gradient(circle at 50% 38%, rgba(88, 96, 114, 0.36) 0%, rgba(28, 32, 40, 0.92) 68%, rgba(19, 22, 28, 0.98) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow:
+    0 18px 40px -16px rgba(0, 0, 0, 0.9),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.bb-radar-ring {
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 0 28px rgba(0, 0, 0, 0.28);
+}
+
+@keyframes bbFloatSlow {
+  0%, 100% {
+    transform: translateY(0px) rotate(-4deg);
+  }
+  50% {
+    transform: translateY(-7px) rotate(-3deg);
+  }
+}
+
+.bb-win-showcase-float {
+  animation: bbFloatSlow 4.2s ease-in-out infinite;
+}
+
+@keyframes bbSpotlightPulse {
+  0%, 100% {
+    opacity: 0.42;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.06);
+  }
+}
+
+.bb-spotlight-pulse {
+  animation: bbSpotlightPulse 0.65s ease-in-out infinite;
+}
+
+@keyframes bbConduitFlow {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 200% 50%;
+  }
+}
+
+.bb-conduit-flow {
+  background-size: 200% 100%;
+  animation: bbConduitFlow 1.4s linear infinite;
+}
+
+/* =========================================================
+   4K Obsidian Depth, 3D Perspective Cards & Tactile Micro-UI
+   (Used across Cases, Upgrader, Contracts, Profile, Modals)
+   ========================================================= */
+
+.bb-obsidian-4k {
+  position: relative;
+  background:
+    radial-gradient(120% 90% at 50% 0%, rgba(148, 163, 184, 0.11) 0%, transparent 56%),
+    linear-gradient(180deg, rgba(40, 46, 56, 0.9) 0%, rgba(22, 25, 32, 0.97) 100%);
+  backdrop-filter: blur(24px) saturate(118%);
+  -webkit-backdrop-filter: blur(24px) saturate(118%);
+  border: 1px solid rgba(255, 255, 255, 0.095);
+  box-shadow:
+    0 28px 64px -22px rgba(0, 0, 0, 0.94),
+    0 4px 16px -4px rgba(0, 0, 0, 0.58),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.48);
+}
+
+.bb-stage-4k {
+  position: relative;
+  background:
+    radial-gradient(ellipse 72% 68% at 50% 38%, rgba(100, 116, 139, 0.28) 0%, rgba(30, 35, 44, 0.86) 55%, rgba(17, 20, 26, 0.98) 100%);
+  backdrop-filter: blur(24px) saturate(115%);
+  -webkit-backdrop-filter: blur(24px) saturate(115%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow:
+    0 34px 80px -24px rgba(0, 0, 0, 0.96),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -24px 48px -28px rgba(0, 0, 0, 0.7);
+}
+
+.bb-slot-3d {
+  background:
+    radial-gradient(ellipse 80% 65% at 50% 42%, rgba(255, 255, 255, 0.045) 0%, rgba(16, 19, 24, 0.88) 76%),
+    linear-gradient(180deg, rgba(20, 23, 30, 0.96) 0%, rgba(13, 15, 20, 0.99) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.085);
+  box-shadow:
+    inset 0 4px 24px rgba(0, 0, 0, 0.75),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.07),
+    0 10px 24px -14px rgba(0, 0, 0, 0.78);
+  transition: border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.bb-tile-3d {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(110% 75% at 50% 0%, rgba(148, 163, 184, 0.14) 0%, transparent 55%),
+    linear-gradient(180deg, rgba(56, 62, 75, 0.65) 0%, rgba(30, 34, 42, 0.95) 58%, rgba(21, 24, 30, 0.99) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow:
+    0 12px 28px -12px rgba(0, 0, 0, 0.82),
+    inset 0 1px 0 rgba(255, 255, 255, 0.13);
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    background 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.bb-tile-3d::before {
+  content: '';
+  position: absolute;
+  inset: -40% -60%;
+  background: linear-gradient(
+    115deg,
+    transparent 35%,
+    rgba(255, 255, 255, 0.095) 50%,
+    transparent 65%
+  );
+  transform: translateX(-65%) rotate(10deg);
+  transition: transform 520ms cubic-bezier(0.16, 1, 0.3, 1);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.bb-tile-3d:hover {
+  transform: translate3d(0, -4px, 0) scale(1.015);
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow:
+    0 22px 44px -14px rgba(0, 0, 0, 0.92),
+    0 0 26px -8px rgba(255, 255, 255, 0.11),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
+}
+
+.bb-tile-3d:hover::before {
+  transform: translateX(65%) rotate(10deg);
+}
+
+.bb-tile-3d:active:not(:disabled) {
+  transform: translate3d(0, -1px, 0) scale(0.985);
+}
+
+.bb-tactile {
+  transition:
+    transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    box-shadow 150ms ease,
+    color 150ms ease,
+    filter 150ms ease;
+}
+
+.bb-tactile:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.bb-tactile:active:not(:disabled) {
+  transform: translateY(1px) scale(0.975);
+}
+
+.bb-modal-4k {
+  background:
+    radial-gradient(120% 70% at 50% 0%, rgba(56, 189, 248, 0.08) 0%, transparent 55%),
+    linear-gradient(180deg, rgba(35, 40, 49, 0.97) 0%, rgba(20, 23, 29, 0.99) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 36px 90px -20px rgba(0, 0, 0, 0.96),
+    0 0 0 1px rgba(255, 255, 255, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.bb-grid-mesh {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.024) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.024) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bb-tile-3d,
+  .bb-tile-3d::before,
+  .bb-tactile,
+  .bb-win-showcase-float,
+  .bb-spotlight-pulse,
+  .bb-conduit-flow,
+  .bb-cta-shine::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  .bb-tile-3d:hover,
+  .bb-tactile:hover:not(:disabled) {
+    transform: none !important;
+  }
+}

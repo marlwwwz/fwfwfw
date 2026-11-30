@@ -1,0 +1,230 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  calculateContractResult,
+  calculateLevelInfo,
+  calculateUpgradeChance,
+  computeDepositTotals,
+  computeFortuneWheelTargetRotation,
+  createInventoryItem,
+  evaluateHourlyDepositLimit,
+  getWheelPointAtTopFlapper,
+  isDegInUpgradeWinZone,
+  isRareSkinRarity,
+  MAX_HOURLY_DEPOSIT,
+  ONE_HOUR_MS,
+  resolveUpgradeRoll,
+  shouldTriggerConfettiForCaseDrop,
+  syncAchievements,
+} from './gameRules';
+import type { AchievementItem, PaymentRecord, SkinDefinition } from '../types';
+
+const SAMPLE_SKINS: SkinDefinition[] = [
+  {
+    id: 'ak_slate',
+    weapon: 'AK-47',
+    skinName: 'Slate',
+    marketHashName: 'AK-47 | Slate (Field-Tested)',
+    category: 'rifle',
+    rarity: 'restricted',
+    basePrice: 350,
+    usdPrice: 3.8,
+    imageUrl: '',
+    accentColor: '#334155',
+    secondaryColor: '#0f172a',
+    collection: 'Snakebite',
+  },
+  {
+    id: 'awp_asiimov',
+    weapon: 'AWP',
+    skinName: 'Asiimov',
+    marketHashName: 'AWP | Asiimov (Field-Tested)',
+    category: 'sniper',
+    rarity: 'covert',
+    basePrice: 12000,
+    usdPrice: 130,
+    imageUrl: '',
+    accentColor: '#f97316',
+    secondaryColor: '#f8fafc',
+    collection: 'Phoenix',
+  },
+  {
+    id: 'karambit_doppler',
+    weapon: 'Karambit',
+    skinName: 'Doppler Black Pearl',
+    marketHashName: '★ Karambit | Doppler (Factory New)',
+    category: 'knife',
+    rarity: 'gold',
+    basePrice: 95000,
+    usdPrice: 1050,
+    imageUrl: '',
+    accentColor: '#6d28d9',
+    secondaryColor: '#1e1b4b',
+    collection: 'Chroma',
+  },
+];
+
+test('calculateUpgradeChance respects house edge, clamps 1%-80%, and adds level luck bonus', () => {
+  assert.equal(calculateUpgradeChance(0, 1000), 0);
+  assert.equal(calculateUpgradeChance(500, 1000, 0), 47);
+  assert.equal(calculateUpgradeChance(500, 1000, 3), 50);
+  assert.equal(calculateUpgradeChance(1, 50000, 0), 1);
+  assert.equal(calculateUpgradeChance(950, 1000, 5), 80);
+});
+
+test('resolveUpgradeRoll accurately places needle inside/outside bottom-centered symmetric sector', () => {
+  const win = resolveUpgradeRoll(50, 25);
+  assert.equal(win.won, true);
+  assert.equal(win.winningSectorEndDeg, 270);
+  assert.equal(isDegInUpgradeWinZone(win.landedDeg, 50), true);
+
+  const loss = resolveUpgradeRoll(50, 75);
+  assert.equal(loss.won, false);
+  assert.equal(isDegInUpgradeWinZone(loss.landedDeg, 50), false);
+
+  for (const chance of [10, 25, 42.91, 80]) {
+    const w = resolveUpgradeRoll(chance, chance * 0.5);
+    assert.equal(w.won, true);
+    assert.equal(isDegInUpgradeWinZone(w.landedDeg, chance), true);
+
+    const l = resolveUpgradeRoll(chance, chance + (100 - chance) * 0.5);
+    assert.equal(l.won, false);
+    assert.equal(isDegInUpgradeWinZone(l.landedDeg, chance), false);
+  }
+});
+
+test('computeFortuneWheelTargetRotation lands wheel sector accurately under top 12-oclock flapper across sequential spins', () => {
+  let wheelDeg = 0;
+  for (const [chance, roll] of [
+    [15, 5],
+    [15, 70],
+    [47.5, 46.9],
+    [47.5, 48.2],
+    [80, 12],
+    [80, 95],
+  ] as const) {
+    const res = resolveUpgradeRoll(chance, roll);
+    const nextDeg = computeFortuneWheelTargetRotation(wheelDeg, res.landedDeg, 6);
+    assert.ok(nextDeg - wheelDeg >= 2160, 'wheel must rotate forward at least 6 full spins');
+    const pointAtTop = getWheelPointAtTopFlapper(nextDeg);
+    assert.ok(Math.abs(pointAtTop - res.landedDeg) < 0.05);
+    assert.equal(isDegInUpgradeWinZone(pointAtTop, chance), res.won);
+    wheelDeg = nextDeg;
+  }
+});
+
+test('evaluateHourlyDepositLimit enforces 10,000 coins per rolling hour', () => {
+  const now = 1_700_000_000_000;
+  const payments: PaymentRecord[] = [
+    {
+      id: 'p1',
+      methodId: 'sbp1',
+      methodLabel: 'СБП #1',
+      amount: 5000,
+      bonusAmount: 0,
+      totalCredited: 5000,
+      currency: 'RUB',
+      status: 'Оплачен',
+      timestamp: now - 10 * 60 * 1000, // 10 mins ago
+    },
+    {
+      id: 'p2',
+      methodId: 'sbp1',
+      methodLabel: 'СБП #1',
+      amount: 5000,
+      bonusAmount: 0,
+      totalCredited: 5000,
+      currency: 'RUB',
+      status: 'Оплачен',
+      timestamp: now - ONE_HOUR_MS - 5000, // over 1 hour ago, should be excluded
+    },
+  ];
+
+  const ok = evaluateHourlyDepositLimit(payments, 5000, now);
+  assert.equal(ok.allowed, true);
+  assert.equal(ok.usedLastHour, 5000);
+  assert.equal(ok.remainingLastHour, MAX_HOURLY_DEPOSIT - 5000);
+
+  const over = evaluateHourlyDepositLimit(payments, 5001, now);
+  assert.equal(over.allowed, false);
+  assert.equal(over.remainingLastHour, 5000);
+});
+
+test('computeDepositTotals keeps promo and method bonuses outside base amount', () => {
+  const res = computeDepositTotals(1000, 5, 'SKINBRO'); // +5% method + 15% promo = +20%
+  assert.equal(res.promoValid, true);
+  assert.equal(res.bonusAmount, 200);
+  assert.equal(res.totalCredited, 1200);
+
+  const bear = computeDepositTotals(1000, 5, 'BROWNBEAR'); // +5% method + 25% promo = +30%
+  assert.equal(bear.promoValid, true);
+  assert.equal(bear.bonusAmount, 300);
+  assert.equal(bear.totalCredited, 1300);
+});
+
+test('calculateLevelInfo computes progressive levels and perks', () => {
+  const lvl1 = calculateLevelInfo(0);
+  assert.equal(lvl1.level, 1);
+  assert.equal(lvl1.title, 'Новичок');
+
+  const lvl10 = calculateLevelInfo(9000);
+  assert.ok(lvl10.level >= 10);
+  assert.ok(lvl10.upgradeLuckBonusPct >= 2);
+  assert.ok(lvl10.dailyMultiplier >= 1.35);
+});
+
+test('calculateContractResult validates 3-10 items and produces a result item', () => {
+  const twoItems = [
+    createInventoryItem(SAMPLE_SKINS[0], 'case'),
+    createInventoryItem(SAMPLE_SKINS[0], 'case'),
+  ];
+  const invalid = calculateContractResult(twoItems, SAMPLE_SKINS, 'normal', 0.5);
+  assert.equal(invalid.valid, false);
+
+  const threeItems = [
+    createInventoryItem(SAMPLE_SKINS[0], 'case', { wear: 'FT', floatValue: 0.2, statTrak: false }),
+    createInventoryItem(SAMPLE_SKINS[0], 'case', { wear: 'FT', floatValue: 0.2, statTrak: false }),
+    createInventoryItem(SAMPLE_SKINS[0], 'case', { wear: 'FT', floatValue: 0.2, statTrak: false }),
+  ];
+  const valid = calculateContractResult(threeItems, SAMPLE_SKINS, 'normal', 0.6);
+  assert.equal(valid.valid, true);
+  assert.ok(valid.resultItem);
+  assert.equal(valid.totalInput, 1050);
+});
+
+test('syncAchievements unlocks matching achievements when thresholds reached', () => {
+  const base: AchievementItem[] = [
+    {
+      id: 'ach_first_case',
+      title: 'Первый кейс',
+      description: 'Откройте 1 кейс',
+      category: 'cases',
+      target: 1,
+      progress: 0,
+      unlocked: false,
+      shared: false,
+      rewardXp: 150,
+      badgeColor: '#2ea066',
+    },
+  ];
+  const { updated, newlyUnlocked } = syncAchievements(
+    base,
+    { casesOpened: 1, upgradesWon: 0, duelsPlayed: 0, inventoryCount: 1, contractsRun: 0 },
+    1000
+  );
+  assert.equal(updated[0].unlocked, true);
+  assert.equal(newlyUnlocked.length, 1);
+});
+
+test('isRareSkinRarity and shouldTriggerConfettiForCaseDrop detect rare skins accurately', () => {
+  assert.equal(isRareSkinRarity('consumer'), false);
+  assert.equal(isRareSkinRarity('industrial'), false);
+  assert.equal(isRareSkinRarity('milspec'), false);
+  assert.equal(isRareSkinRarity('restricted'), true);
+  assert.equal(isRareSkinRarity('classified'), true);
+  assert.equal(isRareSkinRarity('covert'), true);
+  assert.equal(isRareSkinRarity('gold'), true);
+
+  assert.equal(shouldTriggerConfettiForCaseDrop([{ rarity: 'milspec' }, { rarity: 'industrial' }]), false);
+  assert.equal(shouldTriggerConfettiForCaseDrop([{ rarity: 'milspec' }, { rarity: 'covert' }]), true);
+});

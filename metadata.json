@@ -1,0 +1,8 @@
+{
+  "name": "BrownBear — CS2 Case Opener & Skin Upgrader",
+  "description": "Платформа открытия 3D-кейсов CS2, апгрейдера скинов и контрактов обмена с интеграцией Steam Web API.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
